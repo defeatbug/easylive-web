@@ -21,6 +21,7 @@
  *   3. 权限被拒时给出提示且仍能入会；授权后点「重试打开设备」能恢复画面，
  *      并且**过期的错误提示会消失**（曾经红字会一直挂着，看起来像摄像头坏了）
  *   4. 会前页关掉摄像头入会，之后能在会中打开摄像头
+ *   5. 入会超过 25 秒后刷新，仍恢复原参会者身份
  */
 import { createRequire } from 'node:module'
 import { existsSync } from 'node:fs'
@@ -94,6 +95,22 @@ const fillJoinForm = async (page, room, name) => {
   await inputs[1].fill(name)
 }
 
+// 记录交给浏览器的那一刻，避免“发布后才关闭”被最终 UI 状态掩盖。
+const observePublish = (page) => page.addInitScript(() => {
+  const addTrack = RTCPeerConnection.prototype.addTrack
+  window.publishedTracks = []
+  RTCPeerConnection.prototype.addTrack = function (track, ...streams) {
+    window.publishedTracks.push({ kind: track.kind, enabled: track.enabled })
+    return addTrack.call(this, track, ...streams)
+  }
+})
+
+const checkPublish = async (page, label, audio, video) => {
+  const tracks = await page.evaluate(() => window.publishedTracks)
+  const matches = (kind, enabled) => tracks.some((t) => t.kind === kind && t.enabled === enabled)
+  check(label, tracks.length === 2 && matches('audio', audio) && matches('video', video), JSON.stringify(tracks))
+}
+
 const probe = async (label, url) => {
   const s = await url.evaluate(() => {
     const v = document.querySelector('video')
@@ -150,6 +167,7 @@ console.log('\n=== B. 权限被拒后重试打开设备 ===')
 {
   // 不加 --use-fake-ui-for-media-stream，也不授予权限 → 复现"Permission denied"
   const { browser, ctx, page } = await launch([], [])
+  await observePublish(page)
   await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded' })
   await fillJoinForm(page, 'probe-denied', '探针B')
   await page.waitForTimeout(2000)
@@ -162,6 +180,8 @@ console.log('\n=== B. 权限被拒后重试打开设备 ===')
   }))
   check('无权限时会前页给出提示', s0.hint.includes('无法访问'), s0.hint.trim().slice(0, 60))
 
+  await page.click('button[title="关闭麦克风"]')
+  await page.click('button[title="关闭摄像头"]')
   await page.click('form button[type=submit]')
   await page.waitForTimeout(5000)
   const denied = await page.evaluate(() => ({
@@ -172,7 +192,12 @@ console.log('\n=== B. 权限被拒后重试打开设备 ===')
 
   await ctx.grantPermissions(['camera', 'microphone'], { origin: new URL(PAGE_URL).origin })
   await page.locator('button', { hasText: '重试打开设备' }).first().click()
-  await page.waitForTimeout(6000)
+  await page.waitForFunction(() => window.publishedTracks.length >= 2)
+  await checkPublish(page, '授权重试时麦克风和摄像头都保持关闭', false, false)
+  check('重试后开关仍关闭', await page.locator('button[title^="取消静音"]').isVisible() &&
+    await page.locator('button[title^="开启摄像头"]').isVisible())
+  await page.click('button[title^="开启摄像头"]')
+  await page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0)
   const after = await probe('重试后', page)
   check('重试后摄像头恢复', after.videoWidth > 0 && after.liveVideoTracks > 0, `videoWidth=${after.videoWidth}`)
   check(
@@ -189,6 +214,7 @@ console.log('\n=== B. 权限被拒后重试打开设备 ===')
 console.log('\n=== C. 关摄像头入会，会中打开 ===')
 {
   const { browser, page } = await launch(['--use-fake-ui-for-media-stream'], ['camera', 'microphone'])
+  await observePublish(page)
   await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded' })
   await fillJoinForm(page, 'probe-offcam', '探针C')
   await page.waitForTimeout(2000)
@@ -205,6 +231,7 @@ console.log('\n=== C. 关摄像头入会，会中打开 ===')
   await page.click('form button[type=submit]')
   await page.waitForTimeout(6000)
   const inRoomOff = await probe('会中（摄像头关）', page)
+  await checkPublish(page, '首次发布前只关闭摄像头', true, false)
   check('关摄像头入会：自己的画面是占位而不是黑屏', inRoomOff.videoWidth === 0 || inRoomOff.liveVideoTracks === 0)
 
   // 会中打开摄像头
@@ -230,6 +257,13 @@ console.log('\n=== D. 双人远端画面 ===')
   const room = 'probe-pair-' + Date.now()
   const launchPair = async (name) => {
     const { browser, page } = await launch(['--use-fake-ui-for-media-stream'], ['camera', 'microphone'])
+    const joins = []
+    page.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => {
+      if (!ws.url().includes('/ws')) return
+      const msg = JSON.parse(payload.toString())
+      if (msg.type === 'joined') joins.push({ id: msg.participantId, resumed: msg.resumed,
+        count: msg.room.participants.length, at: Date.now() })
+    }))
     await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded' })
     await signInIfNeeded(page)
     await page.waitForSelector('form', { timeout: 20000 })
@@ -238,7 +272,7 @@ console.log('\n=== D. 双人远端画面 ===')
     await inputs[1].fill(name)
     await page.waitForTimeout(2000)
     await page.click('form button[type=submit]')
-    return { browser, page }
+    return { browser, page, joins }
   }
 
   const first = await launchPair('探针甲')
@@ -274,6 +308,15 @@ console.log('\n=== D. 双人远端画面 ===')
 
   const b = await remotePlaying(second.page)
   check('乙 能看到 甲 的画面（远端瓦片在播）', b.playing >= 2 && b.w > 0, `在播=${b.playing} w=${b.w}`)
+
+  const original = first.joins[0]
+  await first.page.waitForTimeout(Math.max(0, original.at + 26000 - Date.now()))
+  const before = first.joins.length
+  await first.page.reload({ waitUntil: 'domcontentloaded' })
+  await first.page.waitForFunction(() => [...document.querySelectorAll('video')].filter((v) => v.videoWidth > 0).length >= 2)
+  const restored = first.joins[before]
+  check('长会议刷新后恢复同一身份且房间仍为两人',
+    restored?.resumed && restored.id === original.id && restored.count === 2)
 
   await first.browser.close()
   await second.browser.close()

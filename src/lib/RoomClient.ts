@@ -120,6 +120,8 @@ export interface RoomClientOptions {
   wsUrl?: string
   roomId: string
   displayName: string
+  micOn: boolean
+  camOn: boolean
   /** 鉴权令牌（JWT）。为空表示服务端未启用鉴权 */
   token?: string | null
   iceServers?: RTCIceServer[]
@@ -190,11 +192,9 @@ function loadResumeToken(roomId: string): string | null {
   try {
     const raw = sessionStorage.getItem(resumeStorageKey(roomId))
     if (!raw) return null
-    const parsed = JSON.parse(raw) as { token?: string; at?: number }
-    if (!parsed.token) return null
-    // 服务端宽限期默认 30s，超过这个时间的令牌肯定已经失效，直接丢掉避免无谓的一次失败恢复
-    if (parsed.at && Date.now() - parsed.at > 25_000) return null
-    return parsed.token
+    // 宽限期从断线时开始，由服务端判断。旧版保存的 at 是入会时间，长会议中不能据此判过期。
+    const { token } = JSON.parse(raw) as { token?: unknown }
+    return typeof token === 'string' && token.length > 0 ? token : null
   } catch {
     return null
   }
@@ -202,7 +202,7 @@ function loadResumeToken(roomId: string): string | null {
 
 function saveResumeToken(roomId: string, token: string) {
   try {
-    sessionStorage.setItem(resumeStorageKey(roomId), JSON.stringify({ token, at: Date.now() }))
+    sessionStorage.setItem(resumeStorageKey(roomId), JSON.stringify({ token }))
   } catch {
     /* 隐私模式下 sessionStorage 可能不可用：退化为每次都是新参与者，不影响可用性 */
   }
@@ -328,8 +328,8 @@ export class RoomClient {
       notice: null,
       localStream: null,
       screenStream: null,
-      micEnabled: true,
-      camEnabled: true,
+      micEnabled: opts.micOn,
+      camEnabled: opts.camOn,
       stats: null,
       error: null,
       reconnectAttempt: 0,
@@ -890,6 +890,8 @@ export class RoomClient {
 
     this.localStream = stream
     for (const track of stream.getTracks()) {
+      // 预览流、重新采集和权限重试都在发布前应用当前开关，保留轨道供会中重新开启。
+      track.enabled = track.kind === 'audio' ? this.snapshot.micEnabled : this.snapshot.camEnabled
       this.pubPC.addTrack(track, stream)
     }
     // 如实反映实际发布出去的轨道（例如摄像头失败时不该显示"摄像头已开"）
@@ -900,8 +902,8 @@ export class RoomClient {
     const hasVideo = stream.getVideoTracks().length > 0
     this.update({
       localStream: stream,
-      micEnabled: stream.getAudioTracks().length > 0,
-      camEnabled: hasVideo,
+      micEnabled: stream.getAudioTracks().some((t) => t.enabled),
+      camEnabled: stream.getVideoTracks().some((t) => t.enabled),
       ...(hasVideo ? { error: null } : {}),
     })
     await this.renegotiatePublish('camera')
@@ -965,7 +967,7 @@ export class RoomClient {
       })
     }
     this.pubPC.addTrack(track, stream)
-    // 系统声音也发布（source 由 renegotiatePublish('screen') 统一标记为 screen，服务端无需改动）
+    // 系统声音与屏幕画面共用一个 stream ID。
     for (const a of stream.getAudioTracks()) this.pubPC.addTrack(a, stream)
     this.update({ screenStream: stream })
     await this.renegotiatePublish('screen')
@@ -1161,10 +1163,16 @@ export class RoomClient {
 
   // ---------- 本地开关 ----------
 
+  private isScreenAudio(track: TrackInfo): boolean {
+    // SFU 把音频统一标为 microphone，轨道 ID 中的 stream ID 能区分共享声音。
+    return track.kind === 'audio' && (track.source === 'screen' ||
+      (!!this.screenStream && track.id.includes(`/${this.screenStream.id}/`)))
+  }
+
   setMicEnabled(enabled: boolean) {
     this.localStream?.getAudioTracks().forEach((t) => (t.enabled = enabled))
     this.update({ micEnabled: enabled })
-    const track = this.snapshot.tracks.find((t) => t.publisherId === this.snapshot.self?.id && t.kind === 'audio')
+    const track = this.snapshot.tracks.find((t) => t.publisherId === this.snapshot.self?.id && t.kind === 'audio' && !this.isScreenAudio(t))
     if (track) this.send({ type: 'mute', trackId: track.id, muted: !enabled })
   }
 
@@ -1640,7 +1648,14 @@ export class RoomClient {
         this.update({ tracks: [...this.snapshot.tracks, msg.track] })
         if (msg.track.publisherId === this.snapshot.self?.id) {
           // 服务端也会把 track_published 发回给发布者，就是为了让发布者知道自己的 trackId
-          if (msg.track.source === 'screen') this.myScreenTrackId = msg.track.id
+          if (this.isScreenAudio(msg.track)) return
+          if (msg.track.source === 'screen') {
+            this.myScreenTrackId = msg.track.id
+          } else {
+            // 收到轨道 ID 后才能通知其他成员本地的初始静音状态。
+            const enabled = msg.track.kind === 'audio' ? this.snapshot.micEnabled : this.snapshot.camEnabled
+            if (!enabled) this.send({ type: 'mute', trackId: msg.track.id, muted: true })
+          }
           return
         }
         this.enqueueSubscribe(msg.track.id)

@@ -94,16 +94,12 @@ export function useRoom(active: boolean, roomId: string, displayName: string, jo
           // 关键：await 之后必须重新检查 cancelled，否则 StrictMode 下会留下"僵尸连接"
           if (cancelled) return
 
-          const c = new RoomClient({ roomId, displayName, token, iceServers, onError: (m) => setLocalError(m) })
+          const c = new RoomClient({ roomId, displayName, micOn, camOn, token, iceServers, onError: (m) => setLocalError(m) })
           client = c
           setClient(c)
 
           await c.connect()
-          // 一律先把音视频都发布出去，再按会前页的选择静音/关闭——
-          // 否则关掉摄像头入会后就再也无法"打开摄像头"（本地根本没有轨道可启用）。
           await c.publishLocalMedia(buildConstraints(devices, { audio: true, video: true }), previewStream)
-          if (!micOn) c.setMicEnabled(false)
-          if (!camOn) c.setCamEnabled(false)
           // 成功走到这里说明媒体已经就绪，之前那次失败的错误提示必须消失
           if (!cancelled) setLocalError(null)
         } catch (e) {
