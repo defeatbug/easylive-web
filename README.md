@@ -56,6 +56,8 @@ Vite 把 `/ws`、`/auth`、`/rooms`、`/admin`、`/token`、`/ice`、`/graphql`�
    服务端会当成**新参与者**：刷新几次就会出现一屏"重连中"的幽灵（还会占满人数上限）。
    令牌存进 `sessionStorage`，刷新与自动重连都带上它。服务端从断线时开始计算宽限期，
    过期后按新参与者入会。主动离会或切换账号时清除令牌。
+   会中切换麦克风、摄像头后同步保存开关状态，刷新时在发布前应用。重连用服务端快照
+   恢复轨道、录制、白板和 AI 纪要，仅在原媒体连接可用时保留已有远端流。
 
 ## 常用脚本
 
@@ -72,11 +74,12 @@ pnpm typecheck   # 只做类型检查
 `scripts/*-probe.mjs` 用**真实 Chrome + 假摄像头**驱动界面，并断言**对方/用户真正看到的东西**
 （DOM、可见控件、计数），不依赖内部字段，也不相信"我发出去就代表成功"。
 
-共 18 个脚本（17 个探针 + 1 个截图工具），逐条口径见 **[docs/verification.md](docs/verification.md)**：
+各探针的运行条件和断言见 [docs/verification.md](docs/verification.md)。
 
 | 关注点 | 脚本 |
 |---|---|
 | 会前页与设备权限 | `ui-probe.mjs`、`token-error-probe.mjs` |
+| 设备恢复与双人重连 | `recovery-probe.mjs`（需独立测试服务，会启动录制） |
 | 会中控件与布局 | `dock-probe.mjs`（弹幕/互动，**断言在接收方**）、`layout-probe.mjs`、`polish-probe.mjs`（动效/独立窗口）、`avatar-probe.mjs` |
 | 共享状态 | `whiteboard-ink-probe.mjs`（回声未到时的笔画不丢）、`wb-new-probe.mjs`（撤销归属/缩放/迟到者/清空） |
 | 媒体与编码 | `codec-probe.mjs`（从 `/metrics/tracks` 读**协商到**的编码）、`screen-audio-probe.mjs`（共享系统音频）、`vb-probe.mjs`（虚拟背景） |

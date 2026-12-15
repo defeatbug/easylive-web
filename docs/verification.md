@@ -34,11 +34,23 @@ PROBE_URL=https://localhost:5174 PROBE_API=http://localhost:8080 node scripts/do
 测试账号：`alice/AlicePass123!`（主持人）、`bob/BobPass12345!`（成员）、`admin/AdminPass123!`（管理员）。
 **必须用不同账号**：同一账号在两处登录会被单点登录规则踢掉。
 
+## 设备恢复与断线重连
+
+用独立的本地测试服务运行 `scripts/recovery-probe.mjs`。后端设置 `AUTH_MODE=off`、
+`RECORD_ENABLED=true`、`RESUME_GRACE=5s`，将 `RECORD_DIR` 指向临时目录。
+脚本使用 Chrome 模拟摄像头和麦克风，实际启停测试会议的录制。AI 纪要通过入会消息注入，
+无需模型或 API Key。
+
+```bash
+PROBE_URL=https://localhost:5173 node scripts/recovery-probe.mjs
+```
+
 ## 核心探针
 
 | 探针 | 验证什么 | 条数 |
 |---|---|---|
 | `ui-probe.mjs` | 会前设备开关、首次发布和权限重试时的轨道状态、双人画面、入会超过 25 秒后刷新恢复同一身份 | 19 |
+| `recovery-probe.mjs` | 首次信令失败重试、会中开关刷新、纯音频补视频、短断线状态同步、宽限期内重建媒体、超时重连双向画面 | 6 组 |
 | `dock-probe.mjs` | 左下角表情/互动按钮组；弹幕格式`我：内容`；**接收方**也看到弹幕与互动动效；花朵横向随机；弹幕同时进聊天 | 14 |
 | `wb-new-probe.mjs` | 白板：撤销**只删自己的笔画**（连按两次第二次被拒）；缩放 100→125→80→重置；缩放是本地视图（对方仍 100%）；刷新后自动回会；迟到者从入会快照恢复；清空对所有人一致 | 14 |
 | `rec-auth-probe.mjs` | 录制授权按**房间归属**：主持人能看能下自己会议的录制；普通成员看不到（403）；管理员全部可见；未登录 401 | 9 |
@@ -50,7 +62,7 @@ PROBE_URL=https://localhost:5174 PROBE_API=http://localhost:8080 node scripts/do
 | `polish-probe.mjs` | 动效/多窗口 | 8 |
 | `metrics-page-probe.mjs` | 报表页（需要数据库里有采样） | 8 |
 
-> 上表是**核心**探针；`scripts/` 下共 18 个脚本（17 探针 + 1 截图工具），
+> 上表列出核心探针。
 > 其余覆盖 AI 消息、虚拟背景、协商编码、令牌错误提示、白板笔画不丢、消息洪水防护等，
 > 完整清单见 [../README.md](../README.md) 的「浏览器回归探针」一节。
 

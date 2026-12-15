@@ -2,12 +2,12 @@ import { Suspense, lazy, useEffect, useState } from 'react'
 import { JoinPage, type JoinRequest } from './pages/JoinPage'
 import { LoginPage } from './pages/LoginPage'
 import { MeetingRoom } from './pages/MeetingRoom'
+import { clearMeeting, loadSession, saveMeeting, type SavedMeeting } from './lib/meetingSession'
 import { restoreAuth, signIn, signOut, signUp, type AccountUser, type AuthSession } from './lib/auth'
 
 const MetricsPage = lazy(() => import('./pages/MetricsPage').then((m) => ({ default: m.MetricsPage })))
 // 管理员页同样懒加载：普通用户永远用不到它，不该进主包
 const AdminUsersPage = lazy(() => import('./pages/AdminUsersPage').then((m) => ({ default: m.AdminUsersPage })))
-const SESSION_KEY = 'easylive.session'
 /**
  * 开发用登录页预览路由。
  *
@@ -17,35 +17,7 @@ const SESSION_KEY = 'easylive.session'
  * 它只影响"显示哪一页"，提交仍然走真实的 /auth/login，不伪造登录态。
  */
 const DEV_LOGIN_HASH = '#/dev/login'
-type SavedMeeting = JoinRequest & { accountId?: number }
 type AuthState = AuthSession | { status: 'checking' } | { status: 'error'; message: string }
-
-function loadSession(): SavedMeeting | null {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<SavedMeeting>
-    if (typeof parsed.roomId !== 'string' || !parsed.roomId || typeof parsed.displayName !== 'string' || !parsed.displayName) return null
-    return {
-      roomId: parsed.roomId, displayName: parsed.displayName,
-      micId: parsed.micId, camId: parsed.camId,
-      micOn: parsed.micOn ?? true, camOn: parsed.camOn ?? true,
-      asAdmin: parsed.asAdmin ?? false,
-      accountId: typeof parsed.accountId === 'number' ? parsed.accountId : undefined,
-    }
-  } catch {
-    return null
-  }
-}
-
-function clearMeeting(roomId?: string) {
-  try {
-    sessionStorage.removeItem(SESSION_KEY)
-    if (roomId) sessionStorage.removeItem(`easylive.resume.${roomId}`)
-  } catch {
-    // 隐私模式下存储可能不可用，当前 React 状态仍会清除
-  }
-}
 
 export default function App() {
   const [hash, setHash] = useState(() => window.location.hash)
@@ -111,14 +83,7 @@ export default function App() {
   const join = (req: JoinRequest) => {
     const saved: SavedMeeting = { ...req, accountId: auth.status === 'signed-in' ? auth.user.id : undefined,
       asAdmin: auth.status === 'guest' ? req.asAdmin : false }
-    try {
-      // 媒体流不能序列化；只保存当前账号的会议与设备偏好
-      const { previewStream: _previewStream, ...persistable } = saved
-      void _previewStream
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(persistable))
-    } catch {
-      // 隐私模式下仍可入会
-    }
+    saveMeeting(saved)
     setSession(saved)
   }
   const leave = () => {

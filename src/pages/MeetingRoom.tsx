@@ -75,7 +75,7 @@ export function MeetingRoom({
   // onLogout 仍保留在接口里（App.tsx 会传），但会议页不再用它：
   // 退出登录只在账号弹窗里提供，工具栏的「更多」不再重复一份。
 }: MeetingRoomProps) {
-  const { client, snapshot, error, retryMedia, retryConnect } = useRoom(true, roomId, displayName, {
+  const { client, snapshot, error, canRetryConnect, retryMedia, retryConnect } = useRoom(true, roomId, displayName, {
     devices: initialDevices,
     micOn: initialMicOn,
     camOn: initialCamOn,
@@ -337,7 +337,7 @@ export function MeetingRoom({
         <div role="alert" className="relative z-20 mx-4 mb-2 flex shrink-0 items-center gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
           <span className="min-w-0 flex-1">{actionError ?? error}</span>
           {actionError && <button type="button" onClick={() => setActionError(null)} className="shrink-0 rounded px-2 py-1 hover:bg-red-500/20">关闭</button>}
-          {error && snapshot.connection === 'closed' && (
+          {error && canRetryConnect && (
             <button
               onClick={retryConnect}
               className="shrink-0 rounded border border-red-400/40 px-2 py-1 font-medium transition hover:bg-red-500/20"
@@ -345,12 +345,12 @@ export function MeetingRoom({
               重新连接
             </button>
           )}
-          {error && !snapshot.localStream && (
+          {error && !canRetryConnect && snapshot.connection === 'connected' && !snapshot.localStream?.getVideoTracks().length && (
             <button
               onClick={() => void retryMedia()}
               className="shrink-0 rounded border border-red-400/40 px-2 py-1 font-medium transition hover:bg-red-500/20"
             >
-              重试打开设备
+              {snapshot.localStream ? '重试打开摄像头' : '重试打开设备'}
             </button>
           )}
         </div>

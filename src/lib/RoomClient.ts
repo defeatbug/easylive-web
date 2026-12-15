@@ -126,6 +126,7 @@ export interface RoomClientOptions {
   token?: string | null
   iceServers?: RTCIceServer[]
   onError?: (msg: string) => void
+  onDeviceChange?: (roomId: string, micOn: boolean, camOn: boolean) => void
 }
 
 const DEFAULT_ICE: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
@@ -239,6 +240,8 @@ export class RoomClient {
   private pubPC: RTCPeerConnection | null = null
   private subPC: RTCPeerConnection | null = null
   private localStream: MediaStream | null = null
+  private cameraStarting = false
+  private mediaConstraints: MediaStreamConstraints = { audio: true, video: true }
   private screenStream: MediaStream | null = null
   /** 虚拟背景句柄与"被替换掉的原始摄像头轨"（关掉特效时要换回来） */
   private vb: VirtualBackgroundHandle | null = null
@@ -352,7 +355,12 @@ export class RoomClient {
   getSnapshot = (): RoomSnapshot => this.snapshot
 
   private update(patch: Partial<RoomSnapshot>) {
-    this.snapshot = { ...this.snapshot, ...patch }
+    const previous = this.snapshot
+    this.snapshot = { ...previous, ...patch }
+    const { micEnabled, camEnabled } = this.snapshot
+    if (!this.closed && (micEnabled !== previous.micEnabled || camEnabled !== previous.camEnabled)) {
+      this.opts.onDeviceChange?.(this.opts.roomId, micEnabled, camEnabled)
+    }
     this.listeners.forEach((fn) => fn())
   }
 
@@ -363,8 +371,11 @@ export class RoomClient {
     this.update({ connection: 'connecting', error: null })
 
     const ws = await this.openSocket()
+    if (this.closed) {
+      ws.close()
+      return
+    }
     this.ws = ws
-    this.update({ connection: 'connected' })
     this.createPeerConnections()
 
     // 入会并等待 joined（joined 里带回房间快照）。
@@ -385,28 +396,9 @@ export class RoomClient {
       ['joined'],
       10000,
     )
-    if (joined.resumeToken) {
-      this.resumeToken = joined.resumeToken
-      saveResumeToken(this.opts.roomId, joined.resumeToken)
-    }
-    this.update({
-      // 服务端下发的权限优先：无鉴权模式下服务端会给全权限 devGrants，
-      // 只从令牌推断会让界面把主持人功能（录制/管理）误藏起来。
-      grants: joined.grants ?? decodeGrant(this.token),
-      notice: null,
-      // 入会快照带回录制状态：中途进来的人不必等下一次广播才知道"正在录制"
-      recording: joined.room?.recording ?? { active: false },
-      aiSummary: joined.room?.aiSummary ?? { active: false },
-      aiAgent: { active: false, state: 'idle' },
-      whiteboard: joined.room?.whiteboard ?? [],
-    })
-    const self = joined.room?.participants.find((p) => p.id === joined.participantId) ?? null
-    this.update({
-      self,
-      participants: joined.room?.participants ?? [],
-      tracks: joined.room?.tracks ?? [],
-      hands: joined.room?.hands ?? [],
-    })
+    if (this.closed) return
+    this.applyJoined(joined, false)
+    this.update({ connection: 'connected' })
 
     // 入会前房间里已有的轨道，自动订阅（按需转发的开关就在这一步）
     for (const t of joined.room?.tracks ?? []) {
@@ -414,6 +406,36 @@ export class RoomClient {
     }
     this.startStatsPolling()
     this.exposeDebugHooks()
+  }
+
+  /** 首次入会和两种重连都以服务端快照为准，只复用同一连接上仍然有效的流。 */
+  private applyJoined(joined: Message, reuseMedia: boolean) {
+    if (joined.resumeToken) {
+      this.resumeToken = joined.resumeToken
+      saveResumeToken(this.opts.roomId, joined.resumeToken)
+    }
+    const room = joined.room
+    const tracks = room?.tracks ?? []
+    const remoteStreams: Record<string, MediaStream> = {}
+    if (reuseMedia) {
+      for (const track of tracks) {
+        const stream = this.snapshot.remoteStreams[track.id]
+        if (stream) remoteStreams[track.id] = stream
+      }
+    }
+    this.update({
+      grants: joined.grants ?? decodeGrant(this.token),
+      self: room?.participants.find((p) => p.id === joined.participantId) ?? null,
+      participants: room?.participants ?? [],
+      tracks,
+      remoteStreams,
+      hands: room?.hands ?? [],
+      recording: room?.recording ?? { active: false },
+      aiSummary: room?.aiSummary ?? { active: false },
+      aiAgent: { active: false, state: 'idle' },
+      whiteboard: room?.whiteboard ?? [],
+      notice: null,
+    })
   }
 
   /**
@@ -456,7 +478,7 @@ export class RoomClient {
         }
         this.handleSocketClosed(ws)
       }
-      ws.onmessage = (ev) => this.onMessage(ev)
+      ws.onmessage = (ev) => { if (!this.closed && this.ws === ws) this.onMessage(ev) }
     })
   }
 
@@ -468,7 +490,8 @@ export class RoomClient {
     if (this.ws !== ws) return // 已被新连接替换（例如重连过程中），忽略旧 socket 的关闭
     this.ws = null
     this.rejectPending('连接已断开')
-    this.scheduleReconnect()
+    // 首次 joined 前的错误由 useRoom 重跑完整入会流程。
+    if (this.snapshot.self) this.scheduleReconnect()
   }
 
   private scheduleReconnect() {
@@ -492,8 +515,13 @@ export class RoomClient {
     let ws: WebSocket | null = null
     try {
       ws = await this.openSocket()
+      if (this.closed) {
+        ws.close()
+        return
+      }
       this.ws = ws
       await this.rejoin()
+      if (this.closed || this.ws !== ws) return
       this.reconnectAttempt = 0
       this.update({ connection: 'connected', reconnectAttempt: 0, error: null })
       console.info('[RoomClient] 重连成功')
@@ -544,41 +572,11 @@ export class RoomClient {
       ['joined'],
       10000,
     )
-    if (joined.resumeToken) {
-      this.resumeToken = joined.resumeToken
-      saveResumeToken(this.opts.roomId, joined.resumeToken)
-    }
-
-    if (joined.resumed && !resetMedia) {
-      // ---- 就地恢复：媒体面还活着，只把可能已死的传输拉起来 ----
-      const self = joined.room?.participants.find((p) => p.id === joined.participantId) ?? this.snapshot.self
-      this.update({
-        self,
-        participants: joined.room?.participants ?? [],
-        tracks: joined.room?.tracks ?? [],
-        hands: joined.room?.hands ?? [],
-      })
-      await this.reviveMediaPlane(joined)
-      return
-    }
-
-    // ---- 需要重建媒体面 ----
-    // 两种情况会走到这里：① 宽限期已过/服务端重启（resumed=false，身份也换了）；
-    // ② 身份恢复了但媒体面已死（resumed=true + resetMedia，身份不变）。
-    console.info(
-      joined.resumed
-        ? '[RoomClient] 身份已恢复但媒体面需重建：复用本地流重新发布'
-        : '[RoomClient] 恢复失败（宽限期已过），执行全量重连',
-    )
-    const self = joined.room?.participants.find((p) => p.id === joined.participantId) ?? null
-    this.update({
-      self,
-      participants: joined.room?.participants ?? [],
-      tracks: [],
-      remoteStreams: {},
-      hands: joined.room?.hands ?? [],
-    })
-    await this.fullReconnect(joined)
+    if (this.closed) return
+    const reuseMedia = !!joined.resumed && !resetMedia
+    this.applyJoined(joined, reuseMedia)
+    if (reuseMedia) await this.reviveMediaPlane(joined)
+    else await this.fullReconnect(joined)
   }
 
   /** 两条 PeerConnection 是否已有一方不可用（不可用则重连时必须重新发布媒体） */
@@ -614,40 +612,10 @@ export class RoomClient {
     }
   }
 
-  /**
-   * 重建发布连接并把**已有**本地流重新发布出去。
-   * 全量重连与传输死亡恢复共用这一条路径。
-   */
-  private async recreatePublishPC(): Promise<void> {
-    try { this.pubPC?.close() } catch { /* 忽略 */ }
-    this.pubPC = null
-    this.pendingCandidates.pub = []
-    this.myScreenTrackId = null
-    this.createPubPC()
-
-    // 显式标注类型：this.pubPC 刚被置为 null，TS 的控制流分析会把后续引用收窄成 never
-    // 断言掉控制流收窄：this.pubPC 刚被置空，TS 会把后续引用判定为 never
-    const pub = this.pubPC as RTCPeerConnection | null
-    const stream = this.localStream
-    if (stream && pub) {
-      stream.getTracks().forEach((t) => pub.addTrack(t, stream))
-      this.update({ localStream: stream })
-      await this.renegotiatePublish('camera')
-    }
-    const screen = this.screenStream
-    const screenTrack = screen?.getVideoTracks()[0]
-    if (screen && screenTrack && pub) {
-      pub.addTrack(screenTrack, screen)
-      await this.renegotiatePublish('screen')
-    }
-  }
-
   /** 全量重连：两条连接与订阅关系全部重建，但本地设备流原样复用。 */
   private async fullReconnect(joined: Message): Promise<void> {
-    try { await this.pubPC?.close() } catch { /* 忽略 */ }
-    try { await this.subPC?.close() } catch { /* 忽略 */ }
-    this.pubPC = null
-    this.subPC = null
+    try { this.pubPC?.close() } catch { /* 忽略 */ }
+    try { this.subPC?.close() } catch { /* 忽略 */ }
     this.pendingCandidates = { pub: [], sub: [] }
     this.pendingTrackIds = []
     this.pendingByMid.clear()
@@ -658,7 +626,19 @@ export class RoomClient {
     this.myScreenTrackId = null
 
     this.createPeerConnections()
-    await this.recreatePublishPC()
+    const pub = this.pubPC
+    if (!pub) throw new Error('未能重建发布连接')
+    const stream = this.localStream
+    if (stream) {
+      for (const track of stream.getTracks()) pub.addTrack(track, stream)
+    }
+    // 无本地流时也要协商数据通道。
+    await this.renegotiatePublish('camera')
+    const screen = this.screenStream
+    if (screen) {
+      for (const track of screen.getTracks()) pub.addTrack(track, screen)
+      await this.renegotiatePublish('screen')
+    }
 
     for (const t of joined.room?.tracks ?? []) {
       if (t.publisherId === joined.participantId) continue
@@ -684,18 +664,18 @@ export class RoomClient {
     const iceServers = this.opts.iceServers ?? DEFAULT_ICE
     const pub = new RTCPeerConnection({ iceServers })
     pub.onicecandidate = (e) => {
-      if (e.candidate) this.sendCandidate('pub', e.candidate.toJSON())
+      if (this.pubPC === pub && e.candidate) this.sendCandidate('pub', e.candidate.toJSON())
     }
     pub.onconnectionstatechange = () => {
-      if (pub.connectionState === 'failed') void this.pubPC?.restartIce()
+      if (this.pubPC === pub && pub.connectionState === 'failed') pub.restartIce()
     }
 
     // 数据通道：客户端是 pub 连接的 offerer，所以由本端创建，
     // 必须在第一次 offer 之前建好，否则 SDP 里不会有 m=application 段。
     const dc = pub.createDataChannel('easylive', { ordered: true })
     this.pubDC = dc
-    dc.onopen = () => this.update({ dataChannelReady: true })
-    dc.onclose = () => this.update({ dataChannelReady: false })
+    dc.onopen = () => { if (this.pubDC === dc) this.update({ dataChannelReady: true }) }
+    dc.onclose = () => { if (this.pubDC === dc) this.update({ dataChannelReady: false }) }
     // **必须在自己建的这条上也监听**：SCTP 通道是双向的，服务端就在这条上回推。
     // 之前只有下面那条"服务端反向开的通道"挂了 onmessage，而它在当前 SDP 时序下
     // 根本不会触发 ondatachannel —— 结果就是别人发的表情/弹幕永远收不到，
@@ -719,9 +699,10 @@ export class RoomClient {
     const iceServers = this.opts.iceServers ?? DEFAULT_ICE
     const sub = new RTCPeerConnection({ iceServers })
     sub.onicecandidate = (e) => {
-      if (e.candidate) this.sendCandidate('sub', e.candidate.toJSON())
+      if (this.subPC === sub && e.candidate) this.sendCandidate('sub', e.candidate.toJSON())
     }
     sub.ontrack = (e) => {
+      if (this.subPC !== sub || this.closed) return
       // 1) 首选：按 mid 精确匹配（重协商不会错位）
       const mid = e.transceiver?.mid ?? ''
       let trackId = mid ? this.pendingByMid.get(mid) : undefined
@@ -744,11 +725,9 @@ export class RoomClient {
         return
       }
 
-      // 关键：把轨道显式并入流。
-      // e.streams[0] 可能只含音频（同一发布者的音频/视频共用 stream id 时尤其如此），
-      // 那样视频瓦片就会"有声音没画面"。这里保证流里确实有这条轨道。
-      const stream = e.streams[0] ?? new MediaStream()
-      if (!stream.getTracks().some((t) => t.id === e.track.id)) stream.addTrack(e.track)
+      // 发布者重连后会复用 stream ID，浏览器给出的流可能还包含上次订阅的旧轨。
+      // 视频瓦片和 AudioSink 都按 trackId 播放，每个元素只绑定本次订阅的轨道。
+      const stream = new MediaStream([e.track])
       this.update({ remoteStreams: { ...this.snapshot.remoteStreams, [trackId]: stream } })
     }
     this.subPC = sub
@@ -830,17 +809,47 @@ export class RoomClient {
 
   // ---------- 发布本地媒体 ----------
 
-  /**
-   * 打开摄像头/麦克风并发布（首次 publish，source=camera）。
-   *
-   * provided：会前页已经拿到的预览流。**务必优先复用它**——
-   * 如果先 stop() 预览再重新 getUserMedia，会因为"设备释放是异步的"而偶发
-   * NotReadableError/AbortError，表现为"自己的卡片不显示"（本地瓦片完全由 localStream 驱动）。
-   */
-  /** 设备打开失败后，用户点"重试"时调用（仅在尚未拿到本地流时才有意义）。 */
+  /** 完全没拿到流时重试音视频，已降级为纯音频时只补摄像头。 */
   async retryLocalMedia(): Promise<void> {
-    if (this.localStream) return
-    await this.publishLocalMedia({ video: true, audio: true })
+    if (!this.localStream) {
+      await this.publishLocalMedia(this.mediaConstraints)
+    } else if (!this.localStream.getVideoTracks().length) {
+      await this.restoreCamera()
+    }
+  }
+
+  private async restoreCamera(): Promise<void> {
+    const pc = this.pubPC
+    if (this.cameraStarting || !pc || this.closed || this.snapshot.connection !== 'connected') return
+    this.cameraStarting = true
+    let video: MediaStreamTrack | undefined
+    let sender: RTCRtpSender | undefined
+    try {
+      const fresh = await navigator.mediaDevices.getUserMedia({ audio: false, video: this.mediaConstraints.video ?? true })
+      video = fresh.getVideoTracks()[0]
+      if (!video) throw new Error('未获取到视频轨道')
+      if (this.closed || pc !== this.pubPC || !this.localStream || this.snapshot.connection !== 'connected') return
+
+      // 音频保持原有 sender 和开关。新增视频需要重新协商，成功前不发送画面。
+      video.enabled = false
+      sender = pc.addTrack(video, this.localStream)
+      await this.renegotiatePublish('camera')
+      if (this.closed || pc !== this.pubPC) return
+      this.localStream = new MediaStream([...this.localStream.getAudioTracks(), video])
+      this.update({ localStream: this.localStream, error: null })
+      this.setCamEnabled(true)
+      video = undefined // 轨道已交给 localStream
+    } catch (e) {
+      if (!this.closed && pc === this.pubPC) {
+        this.update({ camEnabled: false, error: `摄像头不可用（${e instanceof Error ? e.message : String(e)}），已仅发布音频` })
+      }
+    } finally {
+      this.cameraStarting = false
+      if (video) {
+        video.stop()
+        if (sender && pc.signalingState !== 'closed') pc.removeTrack(sender)
+      }
+    }
   }
 
   /**
@@ -866,11 +875,19 @@ export class RoomClient {
     throw lastErr
   }
 
+  /**
+   * 打开摄像头/麦克风并发布（首次 publish，source=camera）。
+   *
+   * provided：会前页已经拿到的预览流。**务必优先复用它**——
+   * 如果先 stop() 预览再重新 getUserMedia，会因为"设备释放是异步的"而偶发
+   * NotReadableError/AbortError，表现为"自己的卡片不显示"（本地瓦片完全由 localStream 驱动）。
+   */
   async publishLocalMedia(
     constraints: MediaStreamConstraints = { video: true, audio: true },
     provided?: MediaStream | null,
   ): Promise<void> {
-    if (!this.pubPC) throw new Error('尚未连接信令')
+    if (this.closed || !this.pubPC) throw new Error('尚未连接信令')
+    this.mediaConstraints = constraints
 
     let stream: MediaStream
     if (provided && provided.getTracks().some((t) => t.readyState === 'live')) {
@@ -881,13 +898,17 @@ export class RoomClient {
       } catch (e) {
         // 摄像头可能被其他程序占用/尚未释放：退化为仅音频，保证仍能参会并出现在成员列表，
         // 而不是整个入会失败、连自己的卡片都没有。
-        if (!constraints.video || !constraints.audio) throw e
+        if (this.closed || !constraints.video || !constraints.audio) throw e
         const reason = e instanceof Error ? e.message : String(e)
         stream = await navigator.mediaDevices.getUserMedia({ audio: constraints.audio, video: false })
         this.update({ error: `摄像头不可用（${reason}），已仅发布音频` })
       }
     }
 
+    if (this.closed) {
+      stream.getTracks().forEach((track) => track.stop())
+      return
+    }
     this.localStream = stream
     for (const track of stream.getTracks()) {
       // 预览流、重新采集和权限重试都在发布前应用当前开关，保留轨道供会中重新开启。
@@ -1177,6 +1198,10 @@ export class RoomClient {
   }
 
   setCamEnabled(enabled: boolean) {
+    if (enabled && this.localStream && !this.localStream.getVideoTracks().length) {
+      void this.restoreCamera()
+      return
+    }
     // 关摄像头时先收掉虚拟背景：处理管线会一直往 SFU 推最后一帧，
     // 否则"关了摄像头别人还能看到我"——这正是虚拟背景最容易踩的坑。
     if (!enabled && this.snapshot.virtualBackground !== 'off') void this.setVirtualBackground('off')
@@ -1480,7 +1505,7 @@ export class RoomClient {
     this.closed = true
     // 主动离开：清掉恢复令牌。否则下次打开这一页会尝试"恢复身份"，
     // 而那个参与者其实已经正常离会了，恢复必然失败、白等一次往返。
-    clearResumeToken(this.opts.roomId)
+    if (this.snapshot.self) clearResumeToken(this.opts.roomId)
     this.myScreenTrackId = null
     if (this.reconnectTimer) {
       window.clearTimeout(this.reconnectTimer)

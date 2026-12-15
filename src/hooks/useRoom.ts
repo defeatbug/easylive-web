@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { RoomClient, type RoomSnapshot } from '../lib/RoomClient'
 import { fetchICEServers } from '../lib/ice'
+import { saveDeviceState } from '../lib/meetingSession'
 import { fetchToken } from '../lib/token'
 import { buildConstraints, type DeviceSelection } from '../lib/devices'
 
@@ -54,6 +55,8 @@ export interface JoinOptions {
  */
 export function useRoom(active: boolean, roomId: string, displayName: string, join: JoinOptions) {
   const [client, setClient] = useState<RoomClient | null>(null)
+  const [joinAttempt, setJoinAttempt] = useState(0)
+  const [joinError, setJoinError] = useState<string | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
 
   const { devices, micOn, camOn, previewStream, identity, asAdmin } = join
@@ -62,6 +65,7 @@ export function useRoom(active: boolean, roomId: string, displayName: string, jo
     if (!active || !roomId || !displayName) return
 
     let cancelled = false
+    let started = false
     let client: RoomClient | null = null
 
     // 关键：延后一拍再真正启动。
@@ -74,40 +78,42 @@ export function useRoom(active: boolean, roomId: string, displayName: string, jo
     const timer = window.setTimeout(() => {
       if (cancelled) return
 
+      started = true
       void (async () => {
+        // 首次入会失败需要从令牌申请开始重试，只有 joined 成功后才允许重试设备。
+        setJoinError(null)
+        setLocalError(null)
         try {
-          // 先申请令牌，并**区分三种结果**：
-          //   off   → 服务端未启用鉴权，正常以无令牌入会（本地演示开箱可用）；
-          //   error → 真失败（密钥缺失/401/网络等）：明确报错并中止，绝不静默当成"无需令牌"，
-          //           那会让用户进入一个没权限、也没有任何提示的会议。
-          // 令牌身份：优先用调用方传入的 identity（生产上来自登录），否则退回昵称
-          // （无鉴权模式下两者等价，所以本地演示不需要额外的身份来源）。
           const who = identity || displayName
           const tokenRes = await fetchToken({ roomId, identity: who, name: displayName, roomAdmin: asAdmin })
-          if (tokenRes.status === 'error') {
-            setLocalError(tokenRes.message)
-            return
-          }
+          if (cancelled) return
+          if (tokenRes.status === 'error') throw new Error(tokenRes.message)
           const token = tokenRes.status === 'ok' ? tokenRes.token : null
-          // ICE 配置与令牌并行取（两者互不依赖），减少入会前的等待
           const iceServers = await fetchICEServers(who)
-          // 关键：await 之后必须重新检查 cancelled，否则 StrictMode 下会留下"僵尸连接"
           if (cancelled) return
 
-          const c = new RoomClient({ roomId, displayName, micOn, camOn, token, iceServers, onError: (m) => setLocalError(m) })
-          client = c
-          setClient(c)
-
-          await c.connect()
-          await c.publishLocalMedia(buildConstraints(devices, { audio: true, video: true }), previewStream)
-          // 成功走到这里说明媒体已经就绪，之前那次失败的错误提示必须消失
-          if (!cancelled) setLocalError(null)
+          client = new RoomClient({
+            roomId, displayName, micOn, camOn, token, iceServers,
+            onDeviceChange: saveDeviceState,
+          })
+          await client.connect()
         } catch (e) {
-          if (!cancelled) setLocalError(e instanceof Error ? e.message : String(e))
-          // 媒体打不开不代表参会能力全废：举手/表情依赖的数据通道建在发布连接上，
-          // 这里补一次不带媒体的协商，让它们照常可用。
-          // 用外层变量：c 是 try 块内的 const，catch 里看不到
-          await client?.ensureDataPlane()
+          if (cancelled) return
+          client?.leave()
+          client = null
+          previewStream?.getTracks().forEach((track) => track.stop())
+          setJoinError(e instanceof Error ? e.message : String(e))
+          return
+        }
+        if (cancelled) return
+        setClient(client)
+        try {
+          await client.publishLocalMedia(buildConstraints(devices, { audio: true, video: true }), previewStream)
+        } catch (e) {
+          if (cancelled) return
+          setLocalError(e instanceof Error ? e.message : String(e))
+          // 即使设备不可用，也要为举手和表情协商数据通道。
+          await client.ensureDataPlane()
         }
       })()
     }, 0)
@@ -116,11 +122,13 @@ export function useRoom(active: boolean, roomId: string, displayName: string, jo
       cancelled = true
       window.clearTimeout(timer)
       client?.leave()
+      // 在令牌请求或连接阶段离开时，预览流还未交给 RoomClient。
+      if (started && !client?.getSnapshot().localStream) previewStream?.getTracks().forEach((track) => track.stop())
       setClient(null)
     }
     // devices 是对象，用字段级依赖避免每次渲染都重连
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, roomId, displayName, devices.micId, devices.camId, micOn, camOn, previewStream, identity, asAdmin])
+  }, [joinAttempt, active, roomId, displayName, devices.micId, devices.camId, micOn, camOn, previewStream, identity, asAdmin])
 
   /**
    * 重试打开设备。
@@ -143,12 +151,15 @@ export function useRoom(active: boolean, roomId: string, displayName: string, jo
   /** 重连信令（同样先清掉上一次的错误，避免成功后面板仍显示红字） */
   const retryConnect = useCallback(() => {
     setLocalError(null)
-    void client?.retryConnect()
+    if (client) client.retryConnect()
+    else setJoinAttempt((attempt) => attempt + 1)
   }, [client])
 
   const subscribe = useCallback((cb: () => void) => (client ? client.subscribe(cb) : () => {}), [client])
   const getSnapshot = useCallback(() => (client ? client.getSnapshot() : EMPTY), [client])
-  const snapshot = useSyncExternalStore(subscribe, getSnapshot)
+  const current = useSyncExternalStore(subscribe, getSnapshot)
+  const snapshot = client ? current : { ...EMPTY, micEnabled: micOn, camEnabled: camOn }
 
-  return { client, snapshot, error: snapshot.error ?? localError, retryMedia, retryConnect }
+  const canRetryConnect = !!joinError || snapshot.connection === 'closed'
+  return { client, snapshot, error: joinError ?? snapshot.error ?? localError, canRetryConnect, retryMedia, retryConnect }
 }
