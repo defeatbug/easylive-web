@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { usePopover } from '../lib/popover'
+import { useRef, useState } from 'react'
 import { useImeGuard } from '../lib/ime'
 
 /**
@@ -28,11 +29,13 @@ export function ReactionDock({
   const [pickerOpen, setPickerOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const ime = useImeGuard()
+  const rootRef = useRef<HTMLDivElement>(null)
+  usePopover(pickerOpen, setPickerOpen, rootRef)
 
   const send = () => {
     const text = draft.trim()
     // 只发了表情时不带文字：那样它就是普通的表情浮层，而不是一条"只有表情的弹幕"
-    onSend(text ? '💬' : '💬', text || undefined)
+    onSend('💬', text || undefined)
     setDraft('')
     setPickerOpen(false)
   }
@@ -43,7 +46,7 @@ export function ReactionDock({
   }
 
   return (
-    <div className="reaction-dock">
+    <div ref={rootRef} className="reaction-dock">
       <div className="reaction-dock-row">
         {/* 表情：点开选择器，选中后进入输入框（不直接发送） */}
         <button
@@ -60,7 +63,7 @@ export function ReactionDock({
         <button
           type="button"
           onClick={sendAction}
-          className="reaction-dock-btn"
+          className="reaction-dock-btn reaction-action"
           title="互动：随机送出一朵小花"
           disabled={disabled}
         >
@@ -82,6 +85,13 @@ export function ReactionDock({
                 {e}
               </button>
             ))}
+            <button
+              type="button"
+              className="reaction-dock-emoji reaction-action"
+              title="互动：随机送出一朵小花"
+              onClick={() => { sendAction(); setPickerOpen(false) }}
+              disabled={disabled}
+            >💐</button>
           </div>
           <div className="reaction-dock-input-row">
             {/* 按需求：**不放 placeholder**（提示文字会让人以为必须先输入） */}

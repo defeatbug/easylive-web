@@ -23,12 +23,14 @@ interface VideoTileProps {
    * 不传则不显示该按钮。
    */
   onToggleSidebar?: () => void
+  /** 访客栏缩略图由外层选择按钮处理交互。 */
+  thumbnail?: boolean
   /** 左侧访客栏是否已展开（用于按钮的选中态） */
   sidebarOpen?: boolean
   /**
-   * 尺寸模式（默认 tile，保持不变的是宫格观感）：
-   *   - tile：固定 16:9、由宽度决定高度；摄像头 cover、屏幕共享 contain —— 宫格与左栏缩略图用；
-   *   - stage：填满父容器，画面等比居中（contain）—— 只有"主舞台"用，
+   * 尺寸模式：
+   *   - tile：左栏缩略图固定 16:9、由宽度决定高度；摄像头 cover、屏幕共享 contain；
+   *   - stage：宫格或主舞台填满父容器，画面等比居中（contain），
    *     这样单独看一个人的时候不会在下方留一大片空白。
    */
   fit?: 'tile' | 'stage'
@@ -57,6 +59,7 @@ export function VideoTile({
   tileId,
   onToggleSidebar,
   sidebarOpen,
+  thumbnail,
   fit = 'tile',
   speaking = false,
 }: VideoTileProps) {
@@ -66,22 +69,21 @@ export function VideoTile({
   useEffect(() => {
     const el = videoRef.current
     if (!el) return
-    if (el.srcObject !== stream) el.srcObject = stream
-    if (stream) {
-      // 播放失败不能静默吞掉：那会让远端瓦片永远空白、且没有任何提示
-      // （典型原因：自动播放策略拦下了带声音的媒体）。
-      // 这里重试一次，并在 canplay 时再试一次；仍然失败就记日志便于排查。
-      const tryPlay = () => {
-        el.play().catch((err) => {
-          console.warn('[VideoTile] 播放被拒绝，等待用户交互后重试', err)
-          const once = () => {
-            void el.play().catch(() => {})
-            document.removeEventListener('click', once)
-          }
-          document.addEventListener('click', once, { once: true })
-        })
-      }
-      tryPlay()
+    el.srcObject = stream
+    if (!stream) return
+    // 翻页可能在 play() 完成前移除视频，不能留着旧元素等待下一次点击。
+    // StrictMode 也可能对同一条流重新执行 effect，按本次挂载判断是否已失效。
+    let disposed = false
+    const retry = () => { void el.play().catch(() => {}) }
+    void el.play().catch((err) => {
+      if (disposed) return
+      console.warn('[VideoTile] 播放被拒绝，等待用户交互后重试', err)
+      document.addEventListener('click', retry, { once: true })
+    })
+    return () => {
+      disposed = true
+      document.removeEventListener('click', retry)
+      el.srcObject = null
     }
   }, [stream])
 
@@ -118,10 +120,10 @@ export function VideoTile({
           autoPlay
           playsInline
           muted
-          onDoubleClick={() => void requestFullscreen(wrapRef.current)}
-          title="双击全屏"
+          onDoubleClick={thumbnail ? undefined : () => void requestFullscreen(wrapRef.current)}
+          title={thumbnail ? undefined : '双击全屏'}
           className={`h-full w-full bg-black ${mirrored ? '-scale-x-100' : ''} ${
-            // 舞台模式一律 contain（宁可留黑边也不裁画面）；宫格里摄像头用 cover 填满、屏幕共享用 contain
+            // 主舞台和宫格保留完整画面，摄像头缩略图铺满访客栏
             screen || fit === 'stage' ? 'object-contain' : 'object-cover'
           }`}
         />
@@ -136,14 +138,14 @@ export function VideoTile({
       )}
 
       {/* 左下角名字条 */}
-      <div className="pointer-events-none absolute bottom-2.5 left-2.5 flex items-center gap-1.5 z-10">
-        <span className="flex items-center gap-1.5 rounded-md bg-black/65 backdrop-blur-md border border-white/10 px-2 py-0.5 text-xs font-medium text-white/90">
+      <div className="pointer-events-none absolute bottom-2.5 inset-x-2.5 flex items-center gap-1.5 whitespace-nowrap z-10">
+        <span className="flex min-w-0 items-center gap-1.5 rounded-md bg-black/65 backdrop-blur-md border border-white/10 px-2 py-0.5 text-xs font-medium text-white/90">
           {muted && (
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M9 5a3 3 0 0 1 6 0v4M9 11a3 3 0 0 0 4.5 2.6M5 11a7 7 0 0 0 10 6.2M12 18v3M4 4l16 16" />
             </svg>
           )}
-          {label}
+          <span className="truncate" title={label}>{label}</span>
         </span>
         {screen && (
           <span className="rounded-md bg-sky-500/25 backdrop-blur-md border border-sky-400/30 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">屏幕共享</span>
@@ -159,8 +161,8 @@ export function VideoTile({
 
       {/* 右上角多窗口控件（悬停出现）：三个能力都来自浏览器原生 API——
           画中画浮动小窗、独立窗口（把这一路画面弹到单独窗口，可拖到副屏）、全屏。 */}
-      {hasVideo && stream && (
-        <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition group-hover:opacity-100">
+      {hasVideo && stream && !thumbnail && (
+        <div className={`absolute top-2 flex gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100 ${onToggleSidebar ? 'right-10' : 'right-2'}`}>
           <TileAction
             title="画中画（浮动小窗）"
             onClick={() => {

@@ -31,7 +31,8 @@ Vite 把 `/ws`、`/auth`、`/rooms`、`/admin`、`/token`、`/ice`、`/graphql`�
 | `src/hooks/useRoom.ts` | 用 `useSyncExternalStore` 把 `RoomClient` 接到 React，UI 只消费不可变快照 |
 | `src/pages/LoginPage.tsx` | 登录 / 注册（`AUTH_MODE=off` 时整页不出现，直接以访客身份入会） |
 | `src/pages/JoinPage.tsx` | 会前页：会议号 / 创建会议 + 昵称 + 设备选择与实时预览 |
-| `src/pages/MeetingRoom.tsx` | 会议主界面：顶栏 / 视频宫格（或侧栏布局）/ 右侧面板 / 底部控制栏 |
+| `src/pages/MeetingRoom.tsx` | 会议主界面、共享主舞台和访客栏 |
+| `src/components/MeetingGrid.tsx`、`src/lib/meetingGrid.ts` | 按舞台实际宽高分页，翻页、旋转屏幕和切换布局时保留浏览位置 |
 | `src/pages/MetricsPage.tsx` | `#/metrics` 指标报表（数据来自 `/metrics/overview`，需要数据库里有采样） |
 | `src/pages/AdminUsersPage.tsx` | `#/admin/users` 用户管理（仅管理员） |
 | `src/components/*` | `VideoTile`（瓦片）、`ControlBar`（控制栏）、`SidePanel`（聊天 / 成员 / 指标）、`Whiteboard`、`AISummaryPanel`、`RecordingsPanel`、`ShareDialog`、`DevicePicker`、`ReactionDock`、`AccountDialog` |
@@ -66,6 +67,7 @@ pnpm dev         # 开发服务器（HTTPS，host: true 便于手机局域网访
 pnpm build       # tsc --noEmit && vite build
 pnpm preview     # 预览构建产物
 pnpm typecheck   # 只做类型检查
+pnpm test        # Node 内置测试运行器，直接加载 TypeScript（Node 22.18+ 或 24+）
 ```
 
 ## 浏览器回归探针（唯一能测真实浏览器行为的接缝）
@@ -80,7 +82,7 @@ pnpm typecheck   # 只做类型检查
 |---|---|
 | 会前页与设备权限 | `ui-probe.mjs`、`token-error-probe.mjs` |
 | 设备恢复与双人重连 | `recovery-probe.mjs`（需独立测试服务，会启动录制） |
-| 会中控件与布局 | `dock-probe.mjs`（弹幕/互动，**断言在接收方**）、`layout-probe.mjs`、`polish-probe.mjs`（动效/独立窗口）、`avatar-probe.mjs` |
+| 会中控件与布局 | `grid-probe.mjs`（11 人分页、共享切换）、`mobile-toolbar-probe.mjs`（触屏底栏与离会）、`dock-probe.mjs`（弹幕/互动，**断言在接收方**）、`layout-probe.mjs`、`polish-probe.mjs`（动效/独立窗口）、`avatar-probe.mjs` |
 | 共享状态 | `whiteboard-ink-probe.mjs`（回声未到时的笔画不丢）、`wb-new-probe.mjs`（撤销归属/缩放/迟到者/清空） |
 | 媒体与编码 | `codec-probe.mjs`（从 `/metrics/tracks` 读**协商到**的编码）、`screen-audio-probe.mjs`（共享系统音频）、`vb-probe.mjs`（虚拟背景） |
 | 录制与授权 | `rec-probe.mjs`（启停/落盘/清单）、`rec-auth-probe.mjs`（按房间归属鉴权：主持人 200 / 成员 403 / 管理员全可见 / 未登录 401） |
@@ -101,6 +103,13 @@ node scripts/dock-probe.mjs      # 默认打 https://localhost:5173 + http://loc
 > 录制、账号、白板这几组需要 `AUTH_MODE=required` + 数据库，启动参数见 `docs/verification.md`。
 > 不带鉴权跑那些脚本会失败在"找不到登录页"上，不是功能坏了。
 
+## 多人会议布局
+
+宫格按当前舞台大小显示，每页最多 9 人。点击下方箭头翻页。打开聊天面板、旋转屏幕或切回宫格时，
+页面会尽量保留之前选中的成员。共享屏幕时，主舞台优先显示共享内容，停止共享后回到原来的宫格。
+
+窄屏下可在「更多」中切换访客栏、打开白板或 AI 总结。手机竖屏如看不到送花按钮，可点表情面板中的 💐。
+
 ## 局域网 / 手机测试
 
 1. `pnpm dev` 后，用 `ipconfig getifaddr en0` 拿到本机 IP；
@@ -109,18 +118,9 @@ node scripts/dock-probe.mjs      # 默认打 https://localhost:5173 + http://loc
 
 ## 已知限制（下一步）
 
-> 核实于 2026-11-16。以下三件事已经做完了，不再列在"未完成"里：
->
-> - 断线重连：`RoomClient` 用 `resumeToken` 在服务端宽限期内恢复同一身份，超时后走全量重连并复用本地流重新发布；
-> - 会议创建/查询：`/rooms`、`/rooms/mine` 已接入（`src/lib/rooms.ts`），不再只能靠 URL 参数传房间号；
-> - 鉴权与账号：JWT 令牌、登录/注册、头像上传、管理员用户管理页、指标报表页都已接通。
-
-真正还没做的：
-
-- **没有前端单测框架**：验证手段是 `tsc --noEmit` + `vite build` + `scripts/*-probe.mjs` 的真实浏览器探针；
-  `RoomClient` 这类纯逻辑缺少可重复的单元回归，回归成本偏高。
-- **宫格没有分页/虚拟滚动**：`MeetingRoom.tsx` 的 `GridView` 只有固定断点（1 / 2 / 3 列），
-  超过 9 路会一路往下排。实测 20 路时浏览器的解码能力会先成为瓶颈，所以暂时够用。
+- **单元测试覆盖范围**：`pnpm test` 目前覆盖宫格的尺寸、页数和边界情况。设备和重连流程由浏览器探针验证。
+- **视频订阅**：宫格仅渲染当前页的视频元素，音频播放独立于翻页。客户端仍订阅全房间的媒体轨道，
+  翻页不会减少 WebRTC 下行流量。
 - **屏幕共享在 Safari 上受系统限制**：建议用 Chrome 演示（这条未在 Safari 上做过回归）。
 - **不内置录制播放器**：产物是 IVF/Ogg，`<video>` 读不了 IVF。面板给的是本机零转码 ffmpeg 命令
   （`-c copy` 转成 WebM），不在服务端转码——见 easylive-api README 的「会议录制」。

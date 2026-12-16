@@ -833,8 +833,15 @@ body {
 @media (prefers-reduced-motion:reduce) { .account-backdrop,.account-dialog { animation:none !important; } }
 
 /* 会议中的信息层级与窄屏工具栏 */
+.meeting-room {
+  /* viewport-fit=cover 下，横屏避开左右缺口，竖屏避开底部手势条。
+     让舞台和工具栏共用同一块可用区域，转屏时容器查询也会重新计算。 */
+  height: 100dvh;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
 .meeting-topbar { height: 60px; display: flex; align-items: center; }
-.meeting-brand { display: grid; width: 32px; height: 32px; flex: none; place-items: center; border-radius: 9px; background: #1768ee; color: #fff; font-size: 18px; line-height: 1; font-weight: 800; letter-spacing: -.08em; }
+.meeting-brand { display: flex; width: 32px; height: 32px; flex: none; align-items: center; justify-content: center; border-radius: 9px; background: #1768ee; color: #fff; font-size: 18px; line-height: 1; font-weight: 800; letter-spacing: -.08em; }
 .meeting-brand span { color: #92c8ff; }
 .meeting-topbar-divider { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
 .meeting-title-group { display: flex; min-width: 0; flex-direction: column; justify-content: center; gap: 1px; }
@@ -855,12 +862,12 @@ body {
   font-weight: 600;
 }
 .meeting-quality { display: inline-flex; align-items: center; height: 28px; gap: 7px; padding: 0 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); font-size: 11px; }
-.meeting-account { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-dim); font-size: 11px; }
+.meeting-account { display: block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; line-height: 26px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-dim); font-size: 11px; }
 .meeting-invite { display: inline-flex; align-items: center; height: 32px; gap: 8px; white-space: nowrap; padding: 0 14px; border: 1px solid var(--brand); border-radius: 8px; background: var(--brand); color: #fff; font-size: 12px; font-weight: 600; box-shadow: 0 2px 8px rgba(23,104,238,.25); transition: transform .15s, background .15s; }
 .meeting-invite:hover { background: #0959de; transform: translateY(-1px); }
 .meeting-stage { padding-top: 14px; }
-.meeting-toolbar-inner { box-shadow: 0 14px 44px rgba(0, 0, 0, .42); }
-.meeting-mobile-menu-items { display: none; }
+.meeting-speaker-indicator { min-width: 0; max-width: 20vw; }
+.meeting-topbar { white-space: nowrap; }
 @media (max-width:1100px) { .meeting-topbar .meeting-title-label { display:none; } }
 @media (max-width:800px) {
   .meeting-topbar { height:55px; gap:7px; padding:0 12px; }
@@ -874,26 +881,8 @@ body {
   .meeting-sidebar-list { width:100%; height:92px; flex-direction:row; overflow-x:auto; overflow-y:hidden; }
   .meeting-sidebar-list > button { width:140px; }
   .meeting-sidebar-stage { min-height:0; }
-  .meeting-mobile-secondary { display:none !important; }
-  .meeting-mobile-menu-items { display:block; padding-top:3px; border-top:1px solid var(--line); }
-  .meeting-mobile-menu-items .tm-menu-item:disabled,.meeting-mobile-reactions button:disabled { opacity:.45; cursor:not-allowed; }
-  .meeting-mobile-reactions { display:flex; align-items:center; justify-content:space-between; padding:8px 5px 3px; }
-  .meeting-mobile-reactions button { padding:4px; border-radius:6px; font-size:18px; }
-  .meeting-mobile-reactions button:hover { background:var(--surface-3); }
-  .meeting-more-menu { max-height:min(72vh,490px); overflow-y:auto; }
-  .meeting-toolbar { padding:0 8px 10px; }
-  .meeting-toolbar-inner { width:min(100%,440px); justify-content:space-between; gap:0; padding:4px; }
-  .meeting-toolbar .tm-tool,.meeting-toolbar .tm-picker-tool { min-width:45px; height:49px; padding:0 3px; font-size:10px; }
-  .meeting-toolbar .tm-picker-tool .tm-picker-main { font-size:10px; }
-  .meeting-toolbar .tm-picker-arrow-tool { right:0; top:1px; }
-  .meeting-toolbar .tm-picker-tool .tm-picker-main svg,.meeting-toolbar .tm-tool svg { width:18px; height:18px; }
-  .meeting-toolbar-inner > button:last-child { height:47px; gap:4px; padding:0 8px; font-size:11px; }
-  .meeting-toolbar-inner > span { margin:0 2px; }
   .meeting-sidepanel { position:absolute; inset:0; z-index:35; width:100%; border-left:0; box-shadow:-10px 0 30px rgba(0,0,0,.25); }
-  .meeting-stage .grid { gap:8px; }
 }
-@media (max-width:380px) { .meeting-toolbar .tm-tool,.meeting-toolbar .tm-picker-tool { min-width:41px; } .meeting-toolbar-inner > button:last-child { padding:0 6px; } }
-
 /* 登录：延续会前页的蓝白视觉体系，不在访问账号前申请媒体权限 */
 .login-shell { min-height:100vh; padding:clamp(12px,2.5vw,28px); background:#f2f6fc; color:#1b2840; }
 .login-layout { display:grid; grid-template-columns:minmax(0,1.08fr) minmax(390px,.92fr); min-height:calc(100vh - clamp(24px,5vw,56px)); max-width:1500px; margin:auto; overflow:hidden; border:1px solid #e8edf5; border-radius:24px; background:#fff; box-shadow:0 24px 80px rgba(32,57,101,.08); }
@@ -1026,33 +1015,26 @@ body {
    约束，会按 52px 溢出；DevicePicker 的主体按钮又天生偏窄。 */
 .meeting-toolbar-inner .tm-tool,
 .meeting-toolbar-inner .tm-picker-tool {
-  width: 60px;
+  width: 100%;
   min-width: 0;
   height: 100%;
-  padding: 0 2px;
-  flex: none;
-}
-/* picker 自身不要留水平 padding：主体按钮按 content box 算宽度，留白会让它比别的按钮窄 */
-.meeting-toolbar-inner .tm-picker-tool {
   padding: 0;
+  white-space: nowrap;
+  font-size: var(--tool-font);
 }
 /* DevicePicker 主体按钮撑满整个 picker 区域（含原来的小箭头位置，箭头是绝对定位） */
 .meeting-toolbar-inner .tm-picker-tool .tm-picker-main {
+  font-size: var(--tool-font);
   width: 100%;
   height: 100%;
 }
-@media (max-width: 380px) {
-  .meeting-toolbar-inner .tm-tool,
-  .meeting-toolbar-inner .tm-picker-tool { width: 52px; }
-}
-
 /* 表情/互动：不再绝对定位，改为这一行的左块（与导航条水平、同高）。
    pointer-events:auto 是必须的——工具栏根节点是 pointer-events:none（为了不挡住视频的双击全屏），
    子元素必须显式打开，否则按钮点不动、点击会被下面的舞台接走。 */
 .reaction-dock { position: relative; pointer-events: auto; }
 .reaction-dock-row { display: flex; align-items: center; gap: 8px; height: 48px; }
 .reaction-dock-btn {
-  display: grid; width: 48px; height: 48px; place-items: center;
+  display: grid; width: 44px; height: 48px; place-items: center;
   border: 1px solid var(--line); border-radius: 12px;
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   font-size: 19px; cursor: pointer; backdrop-filter: blur(6px);
@@ -1080,6 +1062,70 @@ body {
   background: var(--brand); color: #fff; border: none;
 }
 .reaction-dock-send:disabled { opacity: .45; cursor: not-allowed; }
+
+/* 默认给窄屏保留两侧的触控位置。即使 WebView 不支持容器查询，也能退出会议。 */
+.meeting-body > main { container: meeting / inline-size; }
+.meeting-toolbar {
+  --tool-font: 10px;
+  grid-template-columns: max-content minmax(0, 316px) max-content;
+  gap: 6px;
+  padding: 0 8px 10px;
+}
+.meeting-toolbar-inner {
+  min-width: 0;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding: 0 2px;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, .42);
+}
+.meeting-toolbar-inner > .meeting-mobile-secondary { display: none; }
+.meeting-mobile-menu-items { padding-top: 3px; border-top: 1px solid var(--line); }
+.meeting-mobile-menu-items .tm-menu-item:disabled, .meeting-mobile-reactions button:disabled { opacity: .45; cursor: not-allowed; }
+.meeting-mobile-reactions { display: flex; align-items: center; justify-content: space-between; padding: 8px 5px 3px; }
+.meeting-mobile-reactions button { padding: 4px; border-radius: 6px; font-size: 18px; }
+.meeting-mobile-reactions button:hover { background: var(--surface-3); }
+.meeting-more-menu { max-height: min(72vh, 490px); overflow-y: auto; }
+.meeting-toolbar .tm-leave {
+  width: 44px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 0;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.reaction-dock-row .reaction-action { display: none; }
+/* 设备列表相对中间一组按钮居中，避免在小屏幕左侧被裁掉。 */
+.meeting-toolbar-inner { position: relative; }
+.meeting-toolbar-inner > .device-picker-tool { position: static; }
+.meeting-toolbar-inner .tm-picker-tool { position: relative; }
+.meeting-toolbar .tm-picker-arrow-tool { right: 0; top: 1px; }
+.meeting-toolbar .tm-picker-main svg, .meeting-toolbar .tm-tool svg { width: 18px; height: 18px; }
+
+@container meeting (min-width: 471px) {
+  .reaction-dock-btn { width: 48px; }
+  .reaction-dock-row .reaction-action { display: grid; }
+  .reaction-dock-panel .reaction-action { display: none; }
+  .meeting-toolbar .tm-leave { width: auto; flex-direction: row; gap: 6px; padding: 0 10px; font-size: 12px; }
+  .meeting-toolbar-inner > .device-picker-tool { position: relative; }
+}
+@container meeting (min-width: 840px) {
+  .meeting-toolbar {
+    --tool-font: 11px;
+    grid-template-columns: max-content minmax(0, max-content) max-content;
+    gap: 12px;
+    padding: 0 16px 12px;
+  }
+  .meeting-toolbar-inner { grid-auto-columns: 50px; gap: 2px; padding: 0 8px; }
+  .meeting-toolbar-inner > .meeting-mobile-secondary { display: flex; }
+  .meeting-mobile-menu-items { display: none; }
+  .meeting-toolbar .tm-leave { padding: 0 16px; }
+  .meeting-toolbar .tm-picker-arrow-tool { right: 2px; top: 4px; }
+  .meeting-toolbar .tm-picker-main svg, .meeting-toolbar .tm-tool svg { width: 20px; height: 20px; }
+}
+@container meeting (min-width: 976px) {
+  .meeting-toolbar-inner { grid-auto-columns: 60px; gap: 4px; }
+}
 
 /* 互动动效横向随机：动画里不能再动 translateX，否则会盖掉随机位置 */
 @media (prefers-reduced-motion: reduce) {
@@ -1118,3 +1164,15 @@ body {
 .md-doc code { padding: 0.1em 0.35em; border-radius: 4px; background: rgb(255 255 255 / 0.08); font-size: 0.85em; }
 .md-doc hr { margin: 0.8em 0; border: none; border-top: 1px solid rgb(255 255 255 / 0.1); }
 .md-doc strong { font-weight: 700; }
+
+.grid-page-button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+.grid-page-button:hover:enabled { background: var(--surface-3); }
+.grid-page-button:disabled { opacity: .35; cursor: default; }

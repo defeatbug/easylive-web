@@ -142,7 +142,7 @@ export function ControlBar({
     // 底部一行三块：**左**表情/互动、**中**导航按钮、**右**退出。
     // 三者同高（都走 .meeting-bar-slot 的 48px），整体落在舞台预留的下边距里，
     // 所以不会压在视频画面上。
-    <div className="meeting-toolbar pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-center justify-between gap-3 px-4 pb-3">
+    <div className="meeting-toolbar pointer-events-none absolute inset-x-0 bottom-0 z-30 grid items-center justify-between">
       {/* 左：表情 + 互动 */}
       <ReactionDock
         onSend={(emoji, text, kind) => onReaction(emoji, text, kind)}
@@ -150,7 +150,7 @@ export function ControlBar({
       />
 
       {/* 中：导航按钮 */}
-      <div className="meeting-toolbar-inner meeting-bar-slot pointer-events-auto flex items-center gap-1 rounded-xl border border-[var(--line)] bg-[var(--surface)]/95 px-2 shadow-[var(--shadow-pop)] backdrop-blur">
+      <div className="meeting-toolbar-inner meeting-bar-slot pointer-events-auto grid items-center rounded-xl border border-[var(--line)] bg-[var(--surface)]/95 shadow-[var(--shadow-pop)] backdrop-blur">
         <DevicePicker
           variant="tool"
           icon={<IconMic size={20} muted={!micEnabled} />}
@@ -325,6 +325,12 @@ export function ControlBar({
                 邀请他人入会
               </button>
               <div className="meeting-mobile-menu-items">
+                <button type="button" className="tm-menu-item" onClick={() => { onToggleView(); setMoreOpen(false) }}>
+                  <IconMembers size={16} />{view === 'grid' ? '展开访客栏' : '收起访客栏'}
+                </button>
+                <button type="button" className="tm-menu-item" onClick={() => { onToggleAISummary(); setMoreOpen(false) }}>
+                  <IconAISummary size={16} />AI 总结
+                </button>
                 <button type="button" className="tm-menu-item" onClick={() => { onToggleHand(); setMoreOpen(false) }} disabled={!canPublishData}>
                   <IconHand size={16} raised={handRaised} />{handRaised ? '放下手' : '举手'}
                 </button>
@@ -379,9 +385,6 @@ export function ControlBar({
             </div>
           )}
         </div>
-
-        <span className="mx-1 h-8 w-px bg-[var(--line)]" />
-
       </div>
 
       {/* 右：退出（与导航条同高、水平对齐） */}
@@ -389,7 +392,8 @@ export function ControlBar({
         type="button"
         onClick={onLeave}
         title="离开会议"
-        className="tm-leave meeting-bar-slot pointer-events-auto flex items-center gap-1.5 rounded-xl px-4 text-[12px] font-medium"
+        aria-label="离开会议"
+        className="tm-leave meeting-bar-slot pointer-events-auto flex items-center rounded-xl font-medium"
       >
         <IconLeave size={18} />
         离开

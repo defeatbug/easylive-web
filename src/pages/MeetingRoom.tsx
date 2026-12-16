@@ -9,6 +9,7 @@ import { candidateTypeHint, candidateTypeLabel } from '../lib/RoomClient'
 import { closeAllDetachedWindows } from '../lib/multiWindow'
 import { ShareDialog } from '../components/ShareDialog'
 import { SidePanel } from '../components/SidePanel'
+import { MeetingGrid, type Tile, type GridAnchor } from '../components/MeetingGrid'
 import { VideoTile } from '../components/VideoTile'
 import { useRoom } from '../hooks/useRoom'
 import { useDevices, type DeviceSelection } from '../lib/devices'
@@ -31,25 +32,6 @@ interface MeetingRoomProps {
   onLogout: () => Promise<void>
 }
 
-interface Tile {
-  /** 已设置头像时用它替代首字母（服务端下发） */
-  avatarUrl?: string
-  /** emoji 头像（如 AI 助手的 🤖） */
-  avatarEmoji?: string
-  key: string
-  label: string
-  stream: MediaStream | null
-  isLocal: boolean
-  screen: boolean
-  muted: boolean
-  /** 该瓦片属于哪个参与者（用于每个发布者只保留一张屏幕卡片） */
-  owner: string
-  /** 角标：目前只用于标记"对方正在重连" */
-  badge?: string
-  /** 正在说话（来自服务端 active_speakers，而不是本地音量猜测） */
-  speaking?: boolean
-}
-
 /** 只剩两种布局：宫格 / 左侧访客栏。屏幕共享不再是一种"视图"，而是自动占据主舞台。 */
 type ViewMode = 'grid' | 'sidebar'
 type PanelTab = 'chat' | 'people' | 'stats' | 'ai'
@@ -59,7 +41,7 @@ type PanelTab = 'chat' | 'people' | 'stats' | 'ai'
  *
  * 布局规则（有意做得很确定，避免"点了按钮又被自动切回去"）：
  *   - 没有人共享屏幕 → 宫格（或左侧栏）
- *   - 有人共享屏幕   → 屏幕占据主舞台，摄像头缩成右下角小窗（可点击换到主舞台）
+ *   - 有人共享屏幕   → 屏幕占据主舞台，摄像头缩成右下角可拖动的小窗
  *   - 左侧栏模式     → 访客卡片竖排在左侧，主舞台在右边（两种情况下都可用）
  */
 export function MeetingRoom({
@@ -89,6 +71,7 @@ export function MeetingRoom({
   /** AI 总结启动中（防重复点击；失败会回落） */
   const [aiStarting, setAiStarting] = useState(false)
   const [view, setView] = useState<ViewMode>('grid')
+  const [gridAnchor, setGridAnchor] = useState<GridAnchor>({ key: 'local', index: 0 })
   const [activeKey, setActiveKey] = useState<string | null>(null)
   const [shareOpen, setShareOpen] = useState(false)
   /**
@@ -173,7 +156,9 @@ export function MeetingRoom({
       })
     }
 
-    for (const p of snapshot.participants) {
+    // 重连时服务端快照来自无序集合。保持同一参会者在重连前后的位置。
+    const peers = [...snapshot.participants].sort((a, b) => a.joinedAt - b.joinedAt || a.id.localeCompare(b.id))
+    for (const p of peers) {
       if (p.id === snapshot.self?.id) continue
       const tracks = snapshot.tracks.filter((t) => t.publisherId === p.id)
       const cam = tracks.find((t) => t.kind === 'video' && t.source !== 'screen')
@@ -202,7 +187,7 @@ export function MeetingRoom({
       // 防御：同一个发布者只保留**最后一条**屏幕轨。
       // 正常情况下不该出现多条（服务端轨道下线 + 客户端 unpublish 已经闭环），
       // 但万一有陈旧轨道，也不该让界面上冒出两张屏幕卡片。
-      const screens = tracks.filter((t) => t.source === 'screen')
+      const screens = tracks.filter((t) => t.kind === 'video' && t.source === 'screen')
       const latest = screens[screens.length - 1]
       if (latest) {
         out.push({
@@ -219,20 +204,22 @@ export function MeetingRoom({
       }
     }
     return out
-  }, [snapshot, displayName])
+  }, [snapshot, displayName, user?.avatarUrl])
 
   const screenTiles = tiles.filter((t) => t.screen)
   const hasScreen = screenTiles.length > 0
 
-  // 主舞台：手动选中的优先；否则有人共享就默认给屏幕，没人共享就用第一张
   // 三类瞬时消息分开渲染（都来自同一条 reaction 消息）：
   //   flashes = 带文字的弹幕；actions = 互动动效；plainReactions = 角落里的表情浮层
   const flashes = snapshot.reactions.filter((r) => r.text)
   const actions = snapshot.reactions.filter((r) => !r.text && r.kind === 'action')
   const plainReactions = snapshot.reactions.filter((r) => !r.text && r.kind !== 'action')
 
-  const activeTile =
-    tiles.find((t) => t.key === activeKey) ?? screenTiles[0] ?? tiles[0] ?? null
+  // 访客栏里选过摄像头，切回宫格时仍应展示共享屏幕。
+  const selected = tiles.find((t) => t.key === activeKey)
+  const activeTile = view === 'sidebar'
+    ? selected ?? screenTiles[0] ?? tiles[0]
+    : selected?.screen ? selected : screenTiles[0]
   const quality = evaluateQuality(snapshot.stats)
   // 顶部"谁在说话"：把 participantId 换成显示名
   const speakerNames = snapshot.speakers
@@ -240,7 +227,7 @@ export function MeetingRoom({
     .filter((n) => n !== '')
 
   return (
-    <div className="theme-meeting flex h-full flex-col bg-[var(--bg)]">
+    <div className="meeting-room theme-meeting flex h-full flex-col bg-[var(--bg)]">
       <header className="meeting-topbar relative z-20 flex shrink-0 items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-5">
         <span className="meeting-brand" aria-label="Easylive">e<span>.</span></span>
         <span className="meeting-topbar-divider" />
@@ -297,7 +284,7 @@ export function MeetingRoom({
               <span className="w-[2px] animate-pulse rounded-sm bg-emerald-400" style={{ height: '100%' }} />
               <span className="w-[2px] animate-pulse rounded-sm bg-emerald-400" style={{ height: '40%' }} />
             </span>
-            {speakerNames.join('、')} 正在说话
+            <span className="truncate">{speakerNames.join('、')} 正在说话</span>
           </span>
         )}
 
@@ -357,7 +344,7 @@ export function MeetingRoom({
       )}
 
       <div className="meeting-body relative flex min-h-0 flex-1">
-        <main className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">
+        <main className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* 表情浮层：绝对定位、不参与排版、不拦截鼠标。
               位置在**中下**（原来是 left-4 贴左下角）——和弹幕一样居中，
               否则同一个功能会出现"有的在中间、有的在左下角"两种位置。 */}
@@ -433,7 +420,7 @@ export function MeetingRoom({
                 onToggleSidebar={() => setView('sidebar')}
               />
             ) : (
-              <GridView tiles={tiles} />
+              <MeetingGrid tiles={tiles} anchor={gridAnchor} onAnchor={setGridAnchor} />
             )}
           </div>
 
@@ -604,38 +591,6 @@ export function MeetingRoom({
           onClose={() => setRecordingsOpen(false)}
         />
       )}
-    </div>
-  )
-}
-
-/** 纯宫格：没有人共享屏幕时使用（保持原来的观感：固定断点 + 16:9 宽度驱动） */
-function GridView({ tiles }: { tiles: Tile[] }) {
-  const cols =
-    tiles.length <= 1
-      ? 'grid-cols-1'
-      : tiles.length <= 4
-        ? 'grid-cols-1 sm:grid-cols-2'
-        : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-3'
-  const single = tiles.length === 1
-  return (
-    // h-full + auto-rows-fr：让宫格铺满整个舞台高度。
-    // 原来只有宽度约束，单人时瓦片按 16:9 撑开，下方会空出一大片——腾讯会议里
-    // 单人是"铺满舞台"的观感，多人时行高平分剩余高度。
-    <div className={`grid h-full min-h-0 gap-3 ${cols} ${single ? '' : 'auto-rows-fr'}`}>
-      {tiles.map((t) => (
-        <VideoTile
-          key={t.key}
-          stream={t.stream}
-          label={t.label}
-          avatarUrl={t.avatarUrl}
-          avatarEmoji={t.avatarEmoji}
-          mirrored={t.isLocal && !t.screen}
-          muted={t.muted}
-          badge={t.badge}
-          speaking={t.speaking}
-          fit={single ? 'stage' : undefined}
-        />
-      ))}
     </div>
   )
 }
@@ -811,6 +766,8 @@ function SidebarLayout({
             title={t.label}
           >
             <VideoTile
+              thumbnail
+              avatarUrl={t.avatarUrl}
               stream={t.stream}
               label={t.label}
               avatarEmoji={t.avatarEmoji}
@@ -826,6 +783,7 @@ function SidebarLayout({
       <div className="meeting-sidebar-stage h-full min-h-0 flex-1">
         <VideoTile
           stream={active.stream}
+          avatarUrl={active.avatarUrl}
           label={active.label}
           avatarEmoji={active.avatarEmoji}
           screen={active.screen}
@@ -866,7 +824,7 @@ function ConnectionPill({ connection }: { connection: string }) {
 function StatsInline({ stats }: { stats: LinkStats | null }) {
   if (!stats) return null
   return (
-    <span className="hidden items-center gap-3 font-mono text-[11px] text-neutral-500 lg:flex">
+    <span className="hidden items-center gap-3 font-mono text-[11px] text-neutral-500 xl:flex">
       <span>RTT {stats.rttMs}ms</span>
       <span>丢包 {stats.lossRate}%</span>
       <span>↑{stats.outKbps}</span>

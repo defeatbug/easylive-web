@@ -52,7 +52,7 @@ export function DevicePicker({
   const isTool = variant === 'tool'
 
   return (
-    <div ref={rootRef} className={`relative ${isTool ? '' : ''}`}>
+    <div ref={rootRef} className={isTool ? 'relative device-picker-tool' : 'relative'}>
       <div className={isTool ? `tm-picker tm-picker-tool ${active ? '' : 'tm-picker-tool-off'}` : 'tm-picker'}>
         {/* type="button" 必须显式写：在 <form> 内默认是 type="submit"，
             会前页把这个选择器放在表单里，点击麦克风/摄像头就会直接提交表单（= 直接入会） */}
