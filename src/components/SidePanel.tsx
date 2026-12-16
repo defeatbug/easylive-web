@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { candidateTypeLabel } from '../lib/RoomClient'
+import { routeLabel } from '../lib/mediaStats'
 import type { AIAgentState, AISummaryState, ChatMessage, PeerInfo, SpeakerInfo } from '../lib/protocol'
 import { AI_AGENT_ID } from '../lib/protocol'
 import type { LinkStats } from '../lib/RoomClient'
@@ -297,13 +297,15 @@ function StatsView({ stats }: { stats: LinkStats | null }) {
   }
 
   const rows: Array<[string, string]> = [
-    ['RTT', `${stats.rttMs} ms`],
+    ['发送线路', routeLabel(stats.uplink)],
+    ['接收线路', routeLabel(stats.downlink)],
+    ['已解码视频帧', stats.framesDecoded?.toLocaleString() ?? '—'],
+    ['往返延迟', stats.uplink.rttMs === undefined && stats.downlink.rttMs === undefined ? '—' : `${stats.rttMs} ms`],
     ['抖动', `${stats.jitterMs} ms`],
     ['丢包率', `${stats.lossRate} %`],
     ['累计丢包', `${stats.packetsLost}`],
     ['上行码率', `${stats.outKbps} kbps`],
     ['下行码率', `${stats.inKbps} kbps`],
-    ['候选类型', `${candidateTypeLabel(stats.candidateType)}（${stats.candidateType || '未知'}）`],
   ]
 
   return (
@@ -312,21 +314,18 @@ function StatsView({ stats }: { stats: LinkStats | null }) {
         <div className="mb-2 flex items-center justify-between">
           <span className="text-xs text-neutral-300">网络质量</span>
           <span className={`text-xs font-medium ${q.text}`}>
-            {q.label} · {q.score}
+            {q.label}{q.level !== 'unknown' && !stats.mediaIssue && ` · ${q.score}`}
           </span>
         </div>
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
           <div className={`h-full rounded-full transition-all duration-500 ${q.bar}`} style={{ width: `${q.score}%` }} />
         </div>
         <p className="mt-2 text-[10px] leading-relaxed text-neutral-500">
-          加权口径：RTT 0.4 + 丢包 0.4 + 抖动 0.2（启发式指标，不是 MOS）
+          {stats.mediaIssue || '每 2 秒更新，综合往返延迟、丢包和抖动评分。'}
         </p>
       </div>
 
-      <p className="text-[10px] leading-relaxed text-neutral-500">
-        来自 <code className="text-neutral-400">RTCPeerConnection.getStats()</code>，每 2 秒刷新，
-        是论文评测章节的端侧数据出口。
-      </p>
+      {stats.iceWarning && <p className="text-xs leading-relaxed text-amber-300">{stats.iceWarning}</p>}
 
       {rows.map(([k, v]) => (
         <div key={k} className="flex items-center justify-between border-b border-white/5 pb-1.5">
@@ -336,8 +335,7 @@ function StatsView({ stats }: { stats: LinkStats | null }) {
       ))}
 
       <p className="pt-1 text-[10px] leading-relaxed text-neutral-500">
-        提示：候选类型为 <code className="text-neutral-400">relay</code> 说明走了 TURN 中继，
-        延迟与带宽开销都会明显高于直连。
+        线路显示浏览器当前选中的连接。接收线路显示“等待媒体”时，请先确认其他参会者已开启麦克风或摄像头。
       </p>
     </div>
   )

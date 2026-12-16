@@ -59,10 +59,32 @@ PROBE_URL=https://localhost:5173 node scripts/mobile-toolbar-probe.mjs
 PROBE_URL=https://localhost:5173 node scripts/recovery-probe.mjs
 ```
 
+## 媒体线路与故障恢复
+
+使用独立的本地演示环境，开启恢复宽限期（至少 5 秒），允许两位测试者从会前页直接入会。
+运行每一条命令前确认服务端具备相应线路。直连测试可清空 TURN 配置，TCP 测试需要设置
+`ICE_TCP_PORT`。中继测试需配置匹配传输协议的 `TURN_URLS` 和 `TURN_SECRET`。
+
+```bash
+PROBE_ROUTE=udp node scripts/media-probe.mjs
+PROBE_ROUTE=tcp node scripts/media-probe.mjs
+PROBE_ROUTE=relay-udp node scripts/media-probe.mjs
+PROBE_ROUTE=relay-tcp node scripts/media-probe.mjs
+```
+
+脚本用两页 Chrome 和模拟摄像头、麦克风验证双向收包、解码和统计面板。TCP 模式仅交换
+TCP 候选。中继模式将浏览器的 `iceTransportPolicy` 设为 `relay`，再检查实际候选与
+`relayProtocol`。TURN/TCP 表示浏览器与 TURN 服务之间使用 TCP。
+
+播放稳定后，分别模拟发布和订阅连接报告 `failed`，不事先断开 WebSocket。
+脚本核对恢复后的身份、人数和两端播放帧，并测试第三次故障的手动恢复入口。
+输出耗时包含检查新帧的等待时间。模拟状态变化无法覆盖实际运营商断网或防火墙行为。
+
 ## 核心探针
 
 | 探针 | 验证什么 | 条数 |
 |---|---|---|
+| `media-probe.mjs` | 双向音视频、实际线路、发布和订阅连接恢复、重试上限及手动重建 | 4 种线路 |
 | `ui-probe.mjs` | 会前设备开关、首次发布和权限重试时的轨道状态、双人画面、入会超过 25 秒后刷新恢复同一身份 | 19 |
 | `mobile-toolbar-probe.mjs` | 底栏按钮处于屏幕安全区、触摸位置未被遮挡、「更多」开合及横竖屏离会 | 5 种尺寸 |
 | `grid-probe.mjs` | 11 人翻页与音视频、手机横竖屏与底栏、聊天侧栏与屏幕共享、末页成员离会 | 4 组 |

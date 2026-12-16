@@ -1,18 +1,15 @@
-/**
- * 客户端 ICE 配置。
- *
- * 为什么不由前端硬编码：STUN 只能做地址发现，双方都在对称 NAT 后必须走 TURN 中继，
- * 而 TURN 需要**服务端现签的临时凭证**（长期密钥绝不能下发到浏览器）。
- * 所以这里向 /ice 要一份配置。
- *
- * 回退策略：空列表或请求失败都退回内置 STUN。没有 STUN 的 ICE 只能靠 host 候选，
- * 局域网能用、跨 NAT 必失败——"给个公网 STUN"比"什么都不给"安全得多。
- */
 const FALLBACK_ICE: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
-  // 国内网络访问上面这个可能不稳，备用一个
   { urls: 'stun:stun.qq.com:3478' },
 ]
+
+export interface IceConfig {
+  servers: RTCIceServer[]
+  /** 下次建连前检查。已选中的媒体线路无需为了换凭证而中断。 */
+  refreshAt: number
+  expiresAt: number
+  warning?: string
+}
 
 interface ICEResponse {
   iceServers?: RTCIceServer[]
@@ -20,18 +17,33 @@ interface ICEResponse {
   ttlSeconds?: number
 }
 
-/** 取服务端下发的 ICE 配置（含 TURN 临时凭证）。永不抛错。 */
-export async function fetchICEServers(identity: string): Promise<RTCIceServer[]> {
+export async function fetchICEServers(token: string | null, previous?: IceConfig): Promise<IceConfig> {
+  const started = Date.now()
   try {
-    const resp = await fetch(`/ice?identity=${encodeURIComponent(identity)}`)
-    if (!resp.ok) return FALLBACK_ICE
-    const data = (await resp.json()) as ICEResponse
-    const list = (data.iceServers ?? []).filter((s) => {
-      if (!s || !s.urls) return false
-      return Array.isArray(s.urls) ? s.urls.length > 0 : String(s.urls) !== ''
+    const resp = await fetch('/ice', {
+      cache: 'no-store',
+      headers: token ? { Authorization: 'Bearer ' + token } : {},
+      signal: AbortSignal.timeout(5000),
     })
-    return list.length > 0 ? list : FALLBACK_ICE
+    if (!resp.ok) throw new Error('ICE unavailable')
+    const data = (await resp.json()) as ICEResponse
+    const servers = (data.iceServers ?? []).filter(s => s?.urls?.length)
+    if (data.turnEnabled && !servers.some(s => s.username && s.credential)) {
+      throw new Error('Missing TURN credentials')
+    }
+    const ttlMs = data.turnEnabled ? (data.ttlSeconds || 3600) * 1000 : Infinity
+    return {
+      servers: servers.length ? servers : FALLBACK_ICE,
+      refreshAt: started + ttlMs * 0.8,
+      expiresAt: started + ttlMs,
+    }
   } catch {
-    return FALLBACK_ICE
+    const valid = previous && previous.expiresAt > Date.now()
+    return {
+      servers: valid ? previous.servers : FALLBACK_ICE,
+      refreshAt: Math.min(Date.now() + 5000, valid ? previous.expiresAt : Infinity),
+      expiresAt: valid ? previous.expiresAt : 0,
+      warning: valid ? '未能更新媒体线路，暂用原配置' : '未能获取媒体线路，暂用默认 STUN，跨网音视频可能受限',
+    }
   }
 }

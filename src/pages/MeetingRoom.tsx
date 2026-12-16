@@ -220,7 +220,8 @@ export function MeetingRoom({
   const activeTile = view === 'sidebar'
     ? selected ?? screenTiles[0] ?? tiles[0]
     : selected?.screen ? selected : screenTiles[0]
-  const quality = evaluateQuality(snapshot.stats)
+  const quality = evaluateQuality(snapshot.connection === 'connected' ? snapshot.stats : null)
+  const showStats = () => { setTab('stats'); setPanelOpen(true) }
   // 顶部"谁在说话"：把 participantId 换成显示名
   const speakerNames = snapshot.speakers
     .map((sp) => (sp.participantId === snapshot.self?.id ? '我' : (snapshot.participants.find((p) => p.id === sp.participantId)?.name ?? '')))
@@ -289,10 +290,10 @@ export function MeetingRoom({
         )}
 
         <div className="meeting-topbar-right ml-auto flex items-center gap-3">
-          <div className="meeting-quality" title={`网络质量：${quality.label}（${quality.score}）`}>
+          <button type="button" className="meeting-quality hover:brightness-125" onClick={showStats} title="查看网络统计">
             <span className={`h-2 w-2 rounded-full ${quality.dot}`} />
             <span className={`text-[11px] font-medium ${quality.text}`}>{quality.label}</span>
-          </div>
+          </button>
           <StatsInline stats={snapshot.stats} />
           {user && <span className="meeting-account" title={`已登录：${user.username}`}>{user.displayName || user.username} · {user.role === 'admin' ? '管理员' : '成员'}</span>}
           <button type="button" onClick={() => setShareOpen(true)} className="meeting-invite">邀请参会 <span aria-hidden="true">↗</span></button>
@@ -303,8 +304,16 @@ export function MeetingRoom({
         <div className="relative z-20 mx-4 mb-2 flex shrink-0 items-center gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
           <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
           <span className="min-w-0 flex-1">
-            信令连接已断开，正在自动重连（第 {snapshot.reconnectAttempt} 次）… 画面保持最后一帧，恢复后不会中断
+            正在恢复会议连接（第 {snapshot.reconnectAttempt} 次）…
           </span>
+        </div>
+      )}
+
+      {snapshot.connection === 'connected' && snapshot.stats?.mediaIssue && (
+        <div role="alert" className="mx-3 mb-2 flex shrink-0 items-center gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          <span className="min-w-0 flex-1">{snapshot.stats.mediaIssue}</span>
+          <button type="button" className="shrink-0 p-1 underline" onClick={showStats}>详情</button>
+          <button type="button" className="shrink-0 rounded bg-amber-500/20 px-2 py-2" onClick={() => client?.repairMedia()}>恢复音视频</button>
         </div>
       )}
 
@@ -822,7 +831,7 @@ function ConnectionPill({ connection }: { connection: string }) {
 }
 
 function StatsInline({ stats }: { stats: LinkStats | null }) {
-  if (!stats) return null
+  if (!stats || !stats.candidateType) return null
   return (
     <span className="hidden items-center gap-3 font-mono text-[11px] text-neutral-500 xl:flex">
       <span>RTT {stats.rttMs}ms</span>

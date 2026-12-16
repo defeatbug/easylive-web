@@ -85,15 +85,25 @@ export function useRoom(active: boolean, roomId: string, displayName: string, jo
         setLocalError(null)
         try {
           const who = identity || displayName
-          const tokenRes = await fetchToken({ roomId, identity: who, name: displayName, roomAdmin: asAdmin })
+          const request = { roomId, identity: who, name: displayName, roomAdmin: asAdmin }
+          const tokenRes = await fetchToken(request)
           if (cancelled) return
           if (tokenRes.status === 'error') throw new Error(tokenRes.message)
           const token = tokenRes.status === 'ok' ? tokenRes.token : null
-          const iceServers = await fetchICEServers(who)
+          const ice = await fetchICEServers(token)
           if (cancelled) return
 
           client = new RoomClient({
-            roomId, displayName, micOn, camOn, token, iceServers,
+            roomId, displayName, micOn, camOn, token, ice,
+            tokenExpiresAt: tokenRes.status === 'ok' ? tokenRes.expiresAt : undefined,
+            renewToken: async () => {
+              const renewed = await fetchToken(request)
+              if (renewed.status === 'error') throw new Error(renewed.message)
+              if (tokenRes.status !== 'ok' || renewed.status !== 'ok' || renewed.identity !== tokenRes.identity) {
+                throw new Error('登录身份已变更，请重新入会')
+              }
+              return renewed
+            },
             onDeviceChange: saveDeviceState,
           })
           await client.connect()

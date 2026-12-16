@@ -29,6 +29,8 @@ import type {
   VideoGrant,
 } from './protocol'
 import { decodeGrant } from './token'
+import { fetchICEServers, type IceConfig } from './ice'
+import { routeType, selectedRoute, VideoMonitor, type MediaRoute } from './mediaStats'
 
 export interface LinkStats {
   rttMs: number
@@ -41,7 +43,11 @@ export interface LinkStats {
   /** 下行总码率（kbps），用于"我收到多少" */
   inKbps: number
   candidateType: string
-
+  uplink: MediaRoute
+  downlink: MediaRoute
+  framesDecoded?: number
+  mediaIssue?: string
+  iceWarning?: string
 }
 
 /**
@@ -65,7 +71,7 @@ export function candidateTypeLabel(type: string): string {
 /** tooltip 里的完整说明（保留原始值，方便排查）。 */
 export function candidateTypeHint(type: string): string {
   const explain: Record<string, string> = {
-    host: '同一局域网内直连',
+    host: '使用主机候选直连',
     srflx: '经 STUN 得到的公网映射地址',
     prflx: '对端反射候选',
     relay: '经 TURN 中继转发（带宽与延迟开销更大）',
@@ -124,12 +130,12 @@ export interface RoomClientOptions {
   camOn: boolean
   /** 鉴权令牌（JWT）。为空表示服务端未启用鉴权 */
   token?: string | null
-  iceServers?: RTCIceServer[]
+  ice: IceConfig
+  tokenExpiresAt?: number
+  renewToken: () => Promise<{ token: string; expiresAt?: number }>
   onError?: (msg: string) => void
   onDeviceChange?: (roomId: string, micOn: boolean, camOn: boolean) => void
 }
-
-const DEFAULT_ICE: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
 
 /**
  * 自动重连参数（指数退避）。
@@ -293,8 +299,15 @@ export class RoomClient {
   /** 数据通道：pubDC 由本端创建（上行）；服务端反向开的通道在 ondatachannel 里直接挂监听 */
   private pubDC: RTCDataChannel | null = null
 
-  /** 鉴权令牌：断线重连时复用同一个令牌（身份不变，恢复才不会失败） */
+  /** 重连时仅续签同一身份的入会令牌。 */
   private token: string | null
+  private tokenExpiresAt: number
+  private ice: IceConfig
+  private forceResetMedia = false
+  private mediaIssueSince: number | null = null
+  private autoRepairs = 0
+  private healthySince: number | null = null
+  private videoMonitor = new VideoMonitor()
 
   /** 服务端下发的恢复令牌：断线重连时带上即可恢复同一参与者身份（M4） */
   private resumeToken: string | null = null
@@ -313,6 +326,8 @@ export class RoomClient {
   constructor(opts: RoomClientOptions) {
     this.opts = opts
     this.token = opts.token ?? null
+    this.tokenExpiresAt = opts.tokenExpiresAt ?? Infinity
+    this.ice = opts.ice
     // 刷新后自动带上上次的恢复令牌（同一房间、且在宽限期内）
     this.resumeToken = loadResumeToken(opts.roomId)
     this.snapshot = {
@@ -514,6 +529,8 @@ export class RoomClient {
     if (this.closed) return
     let ws: WebSocket | null = null
     try {
+      await this.refreshCredentials()
+      if (this.closed) return
       ws = await this.openSocket()
       if (this.closed) {
         ws.close()
@@ -533,6 +550,53 @@ export class RoomClient {
     }
   }
 
+  /** 续签只用于下一次协商。正在正常传输的媒体无需重启 ICE。 */
+  private async refreshCredentials() {
+    if (this.token && Date.now() + 30000 >= this.tokenExpiresAt) {
+      const renewed = await this.opts.renewToken()
+      if (this.closed) return
+      this.token = renewed.token
+      this.tokenExpiresAt = renewed.expiresAt ?? Infinity
+    }
+    if (Date.now() >= this.ice.refreshAt) {
+      this.ice = await fetchICEServers(this.token, this.ice)
+    }
+  }
+
+  /** 主动修复保留入会身份、本地轨道和设备开关，双方重新协商发布和订阅。 */
+  repairMedia(): void {
+    this.autoRepairs = 0
+    this.resetMediaConnection()
+  }
+
+  private resetMediaConnection(): void {
+    if (this.closed || this.snapshot.connection !== 'connected') return
+    this.forceResetMedia = true
+    this.retryConnect()
+  }
+
+  // SFU 在发布失败时可能已关闭两条连接，订阅的 offer 也只能由 SFU 发起。
+  // 对瞬时断网留出恢复时间。持续失败时走已有的 resetMedia 握手，并限制自动重试次数。
+  private checkMedia = (): string | undefined => {
+    if (this.closed || this.snapshot.connection !== 'connected') return
+    const now = performance.now()
+    const states = [this.pubPC?.connectionState, this.subPC?.connectionState]
+    const failed = states.includes('failed') || states.includes('closed')
+    const disconnected = states.includes('disconnected')
+    if (!failed && !disconnected && !states.includes('connecting')) {
+      this.mediaIssueSince = null
+      this.healthySince ??= now
+      if (now - this.healthySince >= 60000) this.autoRepairs = 0
+      return
+    }
+    this.healthySince = null
+    this.mediaIssueSince ??= now
+    if (!failed && now - this.mediaIssueSince < (disconnected ? 5000 : 18000)) return
+    if (this.autoRepairs >= 2) return '媒体连接失败，请检查网络或联系管理员检查 TURN 中继'
+    this.autoRepairs++
+    this.resetMediaConnection()
+  }
+
   /** 自动重连放弃后，由 UI 的"重新连接"按钮触发。 */
   retryConnect(): void {
     if (this.closed) return
@@ -542,6 +606,7 @@ export class RoomClient {
     }
     try { this.ws?.close() } catch { /* 忽略 */ }
     this.ws = null
+    this.rejectPending('正在重新连接')
     this.reconnectAttempt = 0
     this.update({ error: null })
     this.scheduleReconnect()
@@ -558,7 +623,7 @@ export class RoomClient {
   private async rejoin(): Promise<void> {
     // 媒体面是否已经死了：死了就必须让服务端先清掉旧轨道（resetMedia），
     // 否则新连接的 SSRC 会让服务端为同一路媒体再建一条轨道。
-    const resetMedia = this.isMediaPlaneDead()
+    const resetMedia = this.forceResetMedia || this.isMediaPlaneDead() || this.subPC?.connectionState === 'disconnected'
 
     const joined = await this.request(
       {
@@ -576,7 +641,11 @@ export class RoomClient {
     const reuseMedia = !!joined.resumed && !resetMedia
     this.applyJoined(joined, reuseMedia)
     if (reuseMedia) await this.reviveMediaPlane(joined)
-    else await this.fullReconnect(joined)
+    else {
+      this.forceResetMedia = true
+      await this.fullReconnect(joined)
+      this.forceResetMedia = false
+    }
   }
 
   /** 两条 PeerConnection 是否已有一方不可用（不可用则重连时必须重新发布媒体） */
@@ -597,6 +666,7 @@ export class RoomClient {
     const pub = this.pubPC
     if (pub && pub.connectionState !== 'connected') {
       try {
+        pub.setConfiguration({ ...pub.getConfiguration(), iceServers: this.ice.servers })
         pub.restartIce()
       } catch (e) {
         console.warn('[RoomClient] restartIce 失败', e)
@@ -614,6 +684,12 @@ export class RoomClient {
 
   /** 全量重连：两条连接与订阅关系全部重建，但本地设备流原样复用。 */
   private async fullReconnect(joined: Message): Promise<void> {
+    this.mediaIssueSince = null
+    this.healthySince = null
+    this.videoMonitor = new VideoMonitor()
+    this.lastStatsBytes = { out: 0, in: 0, at: 0 }
+    this.lastStatsPackets = { lost: 0, received: 0 }
+    this.update({ stats: null })
     try { this.pubPC?.close() } catch { /* 忽略 */ }
     try { this.subPC?.close() } catch { /* 忽略 */ }
     this.pendingCandidates = { pub: [], sub: [] }
@@ -661,14 +737,12 @@ export class RoomClient {
 
   /** 发布者连接：客户端是 offerer */
   private createPubPC() {
-    const iceServers = this.opts.iceServers ?? DEFAULT_ICE
+    const iceServers = this.ice.servers
     const pub = new RTCPeerConnection({ iceServers })
     pub.onicecandidate = (e) => {
       if (this.pubPC === pub && e.candidate) this.sendCandidate('pub', e.candidate.toJSON())
     }
-    pub.onconnectionstatechange = () => {
-      if (this.pubPC === pub && pub.connectionState === 'failed') pub.restartIce()
-    }
+    pub.onconnectionstatechange = this.checkMedia
 
     // 数据通道：客户端是 pub 连接的 offerer，所以由本端创建，
     // 必须在第一次 offer 之前建好，否则 SDP 里不会有 m=application 段。
@@ -696,8 +770,9 @@ export class RoomClient {
 
   /** 订阅者连接：服务端是 offerer（我们在 subscribe_offer 里应答） */
   private createSubPC() {
-    const iceServers = this.opts.iceServers ?? DEFAULT_ICE
+    const iceServers = this.ice.servers
     const sub = new RTCPeerConnection({ iceServers })
+    sub.onconnectionstatechange = this.checkMedia
     sub.onicecandidate = (e) => {
       if (this.subPC === sub && e.candidate) this.sendCandidate('sub', e.candidate.toJSON())
     }
@@ -1054,7 +1129,10 @@ export class RoomClient {
    * 否则屏幕共享/切设备的失败会被静默掉。
    */
   private renegotiatePublish(source: string): Promise<void> {
-    const run = this.pubQueue.then(() => this.doRenegotiatePublish(source))
+    const pc = this.pubPC
+    const run = this.pubQueue.then(() => {
+      if (pc === this.pubPC && !this.closed) return this.doRenegotiatePublish(source)
+    })
     this.pubQueue = run.catch(() => {})
     return run
   }
@@ -1064,10 +1142,11 @@ export class RoomClient {
     if (!pc) return
     const offer = await pc.createOffer()
     await pc.setLocalDescription(offer)
+    if (this.closed || pc !== this.pubPC) return
     const answer = await this.request({ type: 'publish', sdp: pc.localDescription?.sdp ?? '', source }, ['publish_answer'], 15000)
     if (!answer.sdp) throw new Error('publish_answer 缺少 sdp')
     await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp })
-    await this.flushCandidates('pub')
+    if (pc === this.pubPC) await this.flushCandidates('pub')
   }
 
   // ---------- 订阅远端轨道 ----------
@@ -1081,14 +1160,20 @@ export class RoomClient {
    */
   private enqueueSubscribe(trackId: string, isRetry = false) {
     if (this.closed) return
-    this.subQueue = this.subQueue.then(() => this.subscribeTrack(trackId)).catch((e) => {
+    const pc = this.subPC
+    this.subQueue = this.subQueue.then(() => {
+      if (pc === this.subPC && !this.closed) return this.subscribeTrack(trackId)
+    }).catch((e) => {
+      if (this.closed || pc !== this.subPC || this.snapshot.connection === 'reconnecting') return
       console.warn('[RoomClient] 订阅失败', trackId, e)
       const reason = e instanceof Error ? e.message : String(e)
       // 重试前确认这条轨道还在：对方可能已经离开/取消发布，没必要再订阅一条死轨。
       const stillPublished = this.snapshot.tracks.some((t) => t.id === trackId)
       if (!isRetry && !this.closed && stillPublished) {
         this.update({ notice: `订阅远端画面失败（${reason}），正在重试…` })
-        window.setTimeout(() => this.enqueueSubscribe(trackId, true), 1000)
+        window.setTimeout(() => {
+          if (pc === this.subPC && this.snapshot.tracks.some(t => t.id === trackId)) this.enqueueSubscribe(trackId, true)
+        }, 1000)
         return
       }
       this.update({ notice: `订阅远端画面失败：${reason}（可尝试刷新页面或重新连接）` })
@@ -1100,10 +1185,16 @@ export class RoomClient {
     if (!pc) return
     if (this.snapshot.remoteStreams[trackId]) return
 
+    // 长时间单人等候后首次订阅，最初创建连接时的凭证可能已经失效。
+    if (!pc.localDescription) {
+      if (Date.now() >= this.ice.refreshAt) await this.refreshCredentials()
+      if (this.closed || pc !== this.subPC) return
+      pc.setConfiguration({ ...pc.getConfiguration(), iceServers: this.ice.servers })
+    }
     const offer = await this.request({ type: 'subscribe', trackId }, ['subscribe_offer'], 15000)
     // 空 SDP = 服务端表示"这条轨道已经订阅过"（subscribe 幂等去重），是正常 ack：
     // 不需要 setRemoteDescription、不需要回 answer，更不能当成错误报警。
-    if (!offer.sdp) return
+    if (!offer.sdp || this.closed || pc !== this.subPC) return
 
     // 必须在 setRemoteDescription **之前**登记：ontrack 是随应用远端描述一起触发的。
     // 服务端每次只在末尾追加一个 m-line，所以最后一个 a=mid: 就是这次新增的那条。
@@ -1116,15 +1207,18 @@ export class RoomClient {
     } else this.pendingTrackIds.push(trackId) // 解析不出 mid 时退回队列
     try {
       await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp })
+      if (this.closed || pc !== this.subPC) return
       await this.flushCandidates('sub')
       const answer = await pc.createAnswer()
       await pc.setLocalDescription(answer)
+      if (this.closed || pc !== this.subPC) return
       this.send({ type: 'answer', target: 'sub', id: offer.id, sdp: pc.localDescription?.sdp ?? '' })
     } catch (e) {
       // 协商失败（SDP 非法 / 连接正被重建等）：只回收**本次**登记的条目。
       // 不清整张表——其它在途订阅的 mid → trackId 映射还要用。
       // 留着会怎样：ontrack 按 mid 查表，之后另一条轨道复用同一个 mid 时会被错绑到
       // 这条早已失败的轨道上（表现为瓦片黑屏/绑到错误的流）。
+      if (pc !== this.subPC) return
       if (mid) this.pendingByMid.delete(mid)
       else {
         const i = this.pendingTrackIds.lastIndexOf(trackId)
@@ -1776,31 +1870,24 @@ export class RoomClient {
     // 置 null 并换成新对象，逐个读字段可能拿到"一条旧一条新"的不一致组合。
     const pub = this.pubPC
     const sub = this.subPC
-    if (!pub && !sub) return
-
-    let rtt = 0
-    let nominatedFound = false
+    if (!pub || !sub) return
+    const transportIssue = this.checkMedia()
+    if (this.snapshot.connection !== 'connected') return
     let jitter = 0
     let lost = 0
     let outBytes = 0
     let inBytes = 0
     let inPackets = 0
-    let candidateType = '-'
+    let videoBytes = 0
+    let frames: number | undefined = 0
 
-    const read = async (pc: RTCPeerConnection | null) => {
-      if (!pc) return
+    const read = async (pc: RTCPeerConnection) => {
       const reports = await pc.getStats()
       reports.forEach((r) => {
         const s = r as unknown as Record<string, number | string | boolean>
-        if (r.type === 'candidate-pair' && typeof s.currentRoundTripTime === 'number') {
-          // 评测口径（docs/evaluation.md）：RTT 取被提名（nominated）的候选对；
-          // 直接对所有 succeeded 对取最大会虚高约 500 倍。无 nominated 对时回退到旧行为。
-          if (s.nominated === true) {
-            rtt = (s.currentRoundTripTime as number) * 1000
-            nominatedFound = true
-          } else if (!nominatedFound && s.state === 'succeeded') {
-            rtt = Math.max(rtt, (s.currentRoundTripTime as number) * 1000)
-          }
+        if (pc === sub && r.type === 'inbound-rtp' && (r.kind ?? r.mediaType) === 'video') {
+          videoBytes += r.bytesReceived ?? 0
+          frames = frames !== undefined && typeof r.framesDecoded === 'number' ? frames + r.framesDecoded : undefined
         }
         if (r.type === 'inbound-rtp') {
           if (typeof s.jitter === 'number') jitter = Math.max(jitter, (s.jitter as number) * 1000)
@@ -1812,12 +1899,13 @@ export class RoomClient {
           if (typeof s.packetsReceived === 'number') inPackets += s.packetsReceived as number
         }
         if (r.type === 'outbound-rtp' && typeof s.bytesSent === 'number') outBytes += s.bytesSent as number
-        if (r.type === 'local-candidate' && typeof s.candidateType === 'string') candidateType = s.candidateType as string
       })
+      return selectedRoute(reports, pc.connectionState)
     }
+    let uplink: MediaRoute
+    let downlink: MediaRoute
     try {
-      await read(pub)
-      await read(sub)
+      [uplink, downlink] = await Promise.all([read(pub), read(sub)])
     } catch (e) {
       // getStats 在连接关闭/重建的瞬间会 reject（清理时内存里的 pc 正在销毁）。
       // 这是正常的生命周期竞态：静默跳过本轮，2s 后再采；**不要**写 snapshot.error，
@@ -1828,6 +1916,16 @@ export class RoomClient {
       if (import.meta.env.DEV) console.debug('[RoomClient] 采集 stats 失败（连接重建中），跳过本轮', e)
       return
     }
+
+    if (this.closed || pub !== this.pubPC || sub !== this.subPC || this.snapshot.connection !== 'connected') return
+    const types = [routeType(uplink), routeType(downlink)]
+    const candidateType = types.includes('relay') ? 'relay' : types[1] || types[0]
+    const rtt = Math.max(uplink.rttMs ?? 0, downlink.rttMs ?? 0)
+    const expectingCamera = this.snapshot.tracks.some(t =>
+      t.publisherId !== this.snapshot.self?.id && t.kind === 'video' && t.source !== 'screen' && !t.muted)
+    const videoIssue = this.videoMonitor.observe(
+      !document.hidden && expectingCamera && sub.connectionState === 'connected', frames, videoBytes, performance.now(),
+    )
 
     // 丢包率 = 本窗口丢失 / (本窗口丢失 + 本窗口收到)。
     // lost 与 inPackets 都是跨所有 inbound-rtp 的累计和，差分后仍是同一口径。
@@ -1863,6 +1961,11 @@ export class RoomClient {
         outKbps: outKbpsRounded,
         inKbps: inKbpsRounded,
         candidateType,
+        uplink,
+        downlink,
+        framesDecoded: frames,
+        mediaIssue: transportIssue ?? videoIssue,
+        iceWarning: this.ice.warning,
       },
     })
 

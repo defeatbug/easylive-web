@@ -25,7 +25,13 @@ export interface Quality {
  * 真正的质量结论仍以 freezeCount / 端到端延迟等原始数据为准。
  */
 export function evaluateQuality(stats: LinkStats | null): Quality {
-  if (!stats) {
+  if (stats?.mediaIssue) {
+    return { level: 'poor', score: 0, label: '媒体异常', text: 'text-red-400', bar: 'bg-red-500', dot: 'bg-red-400' }
+  }
+  const pending = (route: LinkStats['uplink']) =>
+    route.state !== 'connected' && route.state !== 'new'
+  if (!stats || pending(stats.uplink) || pending(stats.downlink)
+    || (stats.uplink.rttMs === undefined && stats.downlink.rttMs === undefined)) {
     return {
       level: 'unknown',
       score: 0,

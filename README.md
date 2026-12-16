@@ -60,6 +60,13 @@ Vite 把 `/ws`、`/auth`、`/rooms`、`/admin`、`/token`、`/ice`、`/graphql`�
    会中切换麦克风、摄像头后同步保存开关状态，刷新时在发布前应用。重连用服务端快照
    恢复轨道、录制、白板和 AI 纪要，仅在原媒体连接可用时保留已有远端流。
 
+5. **信令与媒体分别检查。** 点击会中网络质量或打开统计面板，分别查看发送和接收线路。
+   TURN 标记来自浏览器实际选中的候选对。前台有远端摄像头且连续 8 秒没有解码进展时，
+   界面会区分没收到视频和有数据未解码。媒体连接失败会尝试重建，连续两次自动恢复后
+   由用户点击“恢复音视频”手动重试，连接稳定 60 秒后恢复自动重试额度。
+6. `/ice` 使用入会 JWT 获取临时凭证。重连或首次订阅前会检查有效期，在有效期已过八成时尝试更新。
+   生产环境请同时更新 API 和 Web，并转发 `Authorization` 请求头。
+
 ## 常用脚本
 
 ```bash
@@ -81,6 +88,7 @@ pnpm test        # Node 内置测试运行器，直接加载 TypeScript（Node 2
 | 关注点 | 脚本 |
 |---|---|
 | 会前页与设备权限 | `ui-probe.mjs`、`token-error-probe.mjs` |
+| 媒体线路与故障恢复 | `media-probe.mjs`（[UDP、TCP 与 TURN 场景](docs/verification.md#媒体线路与故障恢复)） |
 | 设备恢复与双人重连 | `recovery-probe.mjs`（需独立测试服务，会启动录制） |
 | 会中控件与布局 | `grid-probe.mjs`（11 人分页、共享切换）、`mobile-toolbar-probe.mjs`（触屏底栏与离会）、`dock-probe.mjs`（弹幕/互动，**断言在接收方**）、`layout-probe.mjs`、`polish-probe.mjs`（动效/独立窗口）、`avatar-probe.mjs` |
 | 共享状态 | `whiteboard-ink-probe.mjs`（回声未到时的笔画不丢）、`wb-new-probe.mjs`（撤销归属/缩放/迟到者/清空） |

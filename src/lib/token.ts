@@ -24,7 +24,7 @@ export interface TokenRequest {
  *   - error：真失败（401/403/5xx/网络/空令牌）——必须让用户看到原因
  */
 export type TokenResult =
-  | { status: 'ok'; token: string }
+  | { status: 'ok'; token: string; expiresAt?: number; identity?: string }
   | { status: 'off' }
   | { status: 'error'; message: string }
 
@@ -32,6 +32,7 @@ export async function fetchToken(req: TokenRequest): Promise<TokenResult> {
   try {
     const resp = await fetch('/token', {
       method: 'POST',
+      signal: AbortSignal.timeout(8000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ roomId: req.roomId, identity: req.identity, name: req.name, roomAdmin: req.roomAdmin }),
     })
@@ -43,11 +44,11 @@ export async function fetchToken(req: TokenRequest): Promise<TokenResult> {
       const detail = body ? `：${body.slice(0, 200)}` : ''
       return { status: 'error', message: `获取访问令牌失败（HTTP ${resp.status}）${detail}` }
     }
-    const data = (await resp.json()) as { token?: unknown }
+    const data = (await resp.json()) as { token?: unknown; expiresAt?: number; identity?: string }
     if (typeof data.token !== 'string' || data.token === '') {
       return { status: 'error', message: '令牌服务返回了空令牌' }
     }
-    return { status: 'ok', token: data.token }
+    return { status: 'ok', token: data.token, expiresAt: data.expiresAt, identity: data.identity }
   } catch (e) {
     return { status: 'error', message: `无法连接令牌服务：${e instanceof Error ? e.message : String(e)}` }
   }
