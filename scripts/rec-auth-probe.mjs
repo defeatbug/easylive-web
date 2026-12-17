@@ -55,9 +55,11 @@ await host.locator('button', { hasText: '创建会议' }).first().click()
 await host.waitForTimeout(7000)
 const roomId = ((await host.evaluate(() => document.body.innerText)).match(/\b[A-Z0-9]{8}\b/) ?? [''])[0]
 check('主持人进入自己创建的会议', /离开/.test(await host.evaluate(() => document.body.innerText)), `room=${roomId}`)
-await host.locator('button', { hasText: '录制' }).first().click()
+await host.getByTitle('更多', { exact: true }).click()
+await host.getByRole('button', { name: '开始录制' }).click()
 await host.waitForTimeout(6000)
-await host.locator('button', { hasText: /录制/ }).first().click()
+await host.getByTitle('更多', { exact: true }).click()
+await host.getByRole('button', { name: '停止录制' }).click()
 await host.waitForTimeout(3000)
 
 // ① 主持人：能看到、能下载自己会议的录制

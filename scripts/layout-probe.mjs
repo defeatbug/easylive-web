@@ -1,48 +1,94 @@
-/** 底部一行三块的布局验证：左中右、同高、不压视频、整体比之前矮。 */
-import { chromium } from 'playwright-core'
-const URL = process.env.PROBE_URL ?? 'https://localhost:5175'
-const results = []
-const check = (n, ok, extra = '') => { results.push([ok, n]); console.log(`  ${ok ? '✅' : '❌'} ${n}${extra ? ' — ' + extra : ''}`) }
-const b = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--ignore-certificate-errors','--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--autoplay-policy=no-user-gesture-required'] })
-const p = await (await b.newContext({ ignoreHTTPSErrors: true, permissions: ['camera','microphone'], viewport: { width: 1280, height: 800 } })).newPage()
-await p.goto(URL, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(3000)
-await p.locator('input[autocomplete="username"]').fill('alice')
-await p.locator('input[type="password"]').fill('AlicePass123!')
-await p.locator('form button[type=submit]').first().click(); await p.waitForTimeout(4000)
-await p.locator('button', { hasText: '创建会议' }).first().click(); await p.waitForTimeout(7000)
+/** 桌面发言人视图。三人真实收发媒体，只合成发言人事件与共享源，需 AUTH_MODE=off。 */
+import assert from 'node:assert/strict'
+import { createSpeakerProbe } from './speaker-fixture.mjs'
 
-const box = async (sel) => await p.locator(sel).first().boundingBox()
-const dock = await box('.reaction-dock')
-const bar = await box('.meeting-toolbar-inner')
-const leave = await p.locator('button', { hasText: '离开' }).first().boundingBox()
-const stage = await box('.meeting-stage')
-const tiles = await p.evaluate(() => {
-  const els = [...document.querySelectorAll('.meeting-stage > div > *')]
-  const vids = [...document.querySelectorAll('video')].map((v) => v.getBoundingClientRect())
-  return vids.length ? Math.max(...vids.map((r) => r.bottom)) : null
-})
-check('三块都存在', !!dock && !!bar && !!leave)
-check('三块在同一行（竖直方向中心基本重合）',
-  !!dock && !!bar && !!leave && Math.abs((dock.y + dock.height / 2) - (bar.y + bar.height / 2)) < 3 &&
-  Math.abs((leave.y + leave.height / 2) - (bar.y + bar.height / 2)) < 3,
-  dock && bar && leave ? `dock.c=${Math.round(dock.y + dock.height / 2)} bar.c=${Math.round(bar.y + bar.height / 2)} leave.c=${Math.round(leave.y + leave.height / 2)}` : '')
-check('三块高度一致（±1px）',
-  !!dock && !!bar && !!leave && Math.abs(dock.height - bar.height) <= 1 && Math.abs(leave.height - bar.height) <= 1,
-  dock && bar && leave ? `h=${Math.round(dock.height)}/${Math.round(bar.height)}/${Math.round(leave.height)}` : '')
-check('位置是左中右',
-  !!dock && !!bar && !!leave && dock.x < bar.x && leave.x > bar.x + bar.width - 1,
-  dock && bar && leave ? `dock.x=${Math.round(dock.x)} bar=[${Math.round(bar.x)},${Math.round(bar.x + bar.width)}] leave.x=${Math.round(leave.x)}` : '')
-check('导航条整体比改造前矮（≤60px）', !!bar && bar.height + 12 <= 60, bar ? `条高=${Math.round(bar.height)}px` : '')
-check('不压在视频画面上（按钮组顶边在最后一排视频之下）',
-  !!dock && tiles !== null && dock.y >= tiles - 2,
-  dock && tiles !== null ? `dock.y=${Math.round(dock.y)} 视频底=${Math.round(tiles)}` : '取不到视频位置')
+const { browser, errors, join, speak } = await createSpeakerProbe({ width: 1487, height: 1058 })
 
-// 表情面板仍然向上弹出、且不被裁掉
-await p.locator('.reaction-dock-btn').first().click(); await p.waitForTimeout(400)
-const panel = await box('.reaction-dock-panel')
-check('表情面板向上弹出且完整在视口内', !!panel && panel.y >= 0 && panel.y + panel.height <= 800, panel ? `panel.y=${Math.round(panel.y)}` : '')
-await p.screenshot({ path: '/tmp/uishot/32-bottom-bar.png' })
-await b.close()
-const pass = results.filter(([ok]) => ok).length
-console.log(`\n=== 底部布局：${pass}/${results.length} 通过 ===`)
-process.exit(pass === results.length ? 0 : 1)
+async function checkControls(page, width, height) {
+  await page.setViewportSize({ width, height })
+  const bar = page.locator('.meeting-toolbar')
+  const issues = await bar.evaluate(async el => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const r = el.getBoundingClientRect()
+    const controls = [...el.querySelectorAll('.tm-picker-main, .tm-tool, .tm-leave')]
+    const issues = controls.filter(button => {
+      const b = button.getBoundingClientRect()
+      return b.left < r.left || b.right > r.right || b.bottom > innerHeight ||
+        !button.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2))
+    }).map(b => b.title)
+    if (controls.length !== 7) issues.push('会控数量')
+    for (const item of document.querySelectorAll('.speaker-rail button, .speaker-stage > .tm-anim-tile .video-identity')) {
+      const b = item.getBoundingClientRect()
+      if (b.right > r.left && b.left < r.right && b.bottom > r.top) issues.push('会控遮挡')
+    }
+    return issues
+  })
+  assert.deepEqual(issues, [], `${width}x${height} 会控检查`)
+  await page.getByTitle('离开会议').click({ trial: true })
+}
+
+try {
+  const page = await join('本地')
+  const first = await join('陈颖')
+  const second = await join('王辰')
+  await page.bringToFront()
+  const main = page.locator('.speaker-stage > .tm-anim-tile')
+  const rail = page.locator('.speaker-rail')
+  const follow = page.getByRole('button', { name: '跟随发言人' })
+  await page.waitForFunction(() => [...document.querySelectorAll('video')].filter(v => v.videoWidth).length === 3)
+  assert.equal(await rail.locator('button').count(), 2)
+  await speak(page, second)
+  await main.getByText('王辰').waitFor()
+  await page.getByTitle('固定当前画面').click()
+  await speak(page, first)
+  await page.waitForTimeout(800)
+  assert.equal(await main.locator('.video-identity').textContent(), '王辰')
+  await follow.click()
+  await main.getByText('陈颖').waitFor()
+  await rail.getByTitle('固定 王辰 的画面').click()
+  await main.getByText('王辰').waitFor()
+  console.log('PASS desktop speaker tracking, pin from main or rail and return to speaker')
+
+  for (const [width, height] of [[1487, 1058], [1280, 720], [1024, 768], [810, 540]]) {
+    await checkControls(page, width, height)
+    await page.getByTitle('聊天', { exact: true }).click()
+    await page.locator('.meeting-sidepanel').waitFor()
+    await checkControls(page, width, height)
+    await page.getByTitle('查看参会成员').click()
+    await page.locator('.meeting-sidepanel').getByText('陈颖', { exact: true }).waitFor()
+    await page.getByTitle('查看参会成员').click()
+  }
+  await page.locator('.meeting-invite').click()
+  await page.getByRole('heading', { name: '邀请他人入会' }).waitFor()
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByTitle('选择设备').first().click()
+  await page.locator('.device-picker-tool .tm-menu').waitFor()
+  await page.getByTitle('更多', { exact: true }).click()
+  assert.equal(await page.locator('.tm-menu').count(), 1)
+  await page.getByText('表情与弹幕').click()
+  await page.locator('.reaction-dock-emoji').first().click()
+  assert.ok(await page.locator('.reaction-dock-input').inputValue())
+  await page.keyboard.press('Escape')
+  console.log('PASS dock, side panels, invite, devices and reactions at narrow desktop width')
+
+  await page.evaluate(() => {
+    navigator.mediaDevices.getDisplayMedia = () => navigator.mediaDevices.getUserMedia({ video: true })
+  })
+  const share = page.getByTitle('共享屏幕（s）')
+  await share.click()
+  await page.getByText('屏幕共享', { exact: true }).waitFor()
+  assert.equal(await page.locator('.meeting-stage .tm-anim-tile video').evaluate(v => getComputedStyle(v).objectFit), 'contain')
+  await share.click()
+  await main.getByText('王辰').waitFor()
+  await second.getByTitle('离开会议').click()
+  await main.getByText('陈颖').waitFor()
+  assert.equal(await follow.count(), 0)
+  await first.getByTitle('离开会议').click()
+  await rail.waitFor({ state: 'detached' })
+  await page.getByTitle('离开会议').click()
+  await page.locator('.prejoin-shell').waitFor()
+  assert.deepEqual(errors, [])
+  console.log('PASS share priority, restore pin, pinned guest departure and leave')
+} finally {
+  await browser.close()
+}

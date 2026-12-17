@@ -90,7 +90,8 @@ pnpm test        # Node 内置测试运行器，直接加载 TypeScript（Node 2
 | 会前页与设备权限 | `ui-probe.mjs`、`token-error-probe.mjs` |
 | 媒体线路与故障恢复 | `media-probe.mjs`（[UDP、TCP 与 TURN 场景](docs/verification.md#媒体线路与故障恢复)） |
 | 设备恢复与双人重连 | `recovery-probe.mjs`（需独立测试服务，会启动录制） |
-| 会中控件与布局 | `grid-probe.mjs`（11 人分页、共享切换）、`mobile-toolbar-probe.mjs`（触屏底栏与离会）、`dock-probe.mjs`（弹幕/互动，**断言在接收方**）、`layout-probe.mjs`、`polish-probe.mjs`（动效/独立窗口）、`avatar-probe.mjs` |
+| 发言人视图 | `layout-probe.mjs`（桌面跟随、固定、侧栏和共享）、`mobile-speaker-probe.mjs`（手机切换、小窗拖动、恢复布局） |
+| 会中控件与布局 | `grid-probe.mjs`（11 人分页、共享切换）、`mobile-toolbar-probe.mjs`（触屏底栏与离会）、`dock-probe.mjs`（弹幕/互动，**断言在接收方**）、`polish-probe.mjs`（动效/独立窗口）、`avatar-probe.mjs` |
 | 共享状态 | `whiteboard-ink-probe.mjs`（回声未到时的笔画不丢）、`wb-new-probe.mjs`（撤销归属/缩放/迟到者/清空） |
 | 媒体与编码 | `codec-probe.mjs`（从 `/metrics/tracks` 读**协商到**的编码）、`screen-audio-probe.mjs`（共享系统音频）、`vb-probe.mjs`（虚拟背景） |
 | 录制与授权 | `rec-probe.mjs`（启停/落盘/清单）、`rec-auth-probe.mjs`（按房间归属鉴权：主持人 200 / 成员 403 / 管理员全可见 / 未登录 401） |
@@ -113,10 +114,12 @@ node scripts/dock-probe.mjs      # 默认打 https://localhost:5173 + http://loc
 
 ## 多人会议布局
 
-宫格按当前舞台大小显示，每页最多 9 人。点击下方箭头翻页。打开聊天面板、旋转屏幕或切回宫格时，
-页面会尽量保留之前选中的成员。共享屏幕时，主舞台优先显示共享内容，停止共享后回到原来的宫格。
+默认跟随远端发言人。连续发言约 650 毫秒才切换，安静时保留上一位。点击会议号可复制，点击信号图标可查看收发线路和质量指标。
 
-窄屏下可在「更多」中切换访客栏、打开白板或 AI 总结。手机竖屏如看不到送花按钮，可点表情面板中的 💐。
+- **桌面**右侧显示其他参会者，超过四个小窗时可以滚动。点击小窗或悬停主画面后点击图钉来固定画面，点击「跟随发言人」恢复自动切换。底栏可直接打开成员和聊天面板。
+- **手机**可拖动自己的小窗，双击归位。底栏保留麦克风、摄像头、共享、更多和离开。聊天、成员和设备选择在「更多」里。
+- **切换布局**时，在「更多」中选择宫格视图、发言人视图或访客栏，表情弹幕也在这个菜单中。桌面和手机分别记住视图偏好。宫格每页最多 9 人，窗口变化时尽量保留之前选中的成员。
+- **屏幕共享**优先完整显示共享内容。结束后回到之前的发言人、固定画面或宫格页。固定对象离会后自动恢复跟随。
 
 ## 局域网 / 手机测试
 

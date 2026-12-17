@@ -1,19 +1,20 @@
+import { Signal, UserPlus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ControlBar } from '../components/ControlBar'
-import { IconCheck, IconCopy } from '../components/Icons'
+import { IconLock } from '../components/Icons'
 import type { AccountUser } from '../lib/auth'
 import { RecordingsPanel } from '../components/RecordingsPanel'
 import { Whiteboard } from '../components/Whiteboard'
 import { AudioSink } from '../components/AudioSink'
-import { candidateTypeHint, candidateTypeLabel } from '../lib/RoomClient'
 import { closeAllDetachedWindows } from '../lib/multiWindow'
 import { ShareDialog } from '../components/ShareDialog'
 import { SidePanel } from '../components/SidePanel'
 import { MeetingGrid, type Tile, type GridAnchor } from '../components/MeetingGrid'
 import { VideoTile } from '../components/VideoTile'
+import { useMeetingLayout } from '../hooks/useMeetingLayout'
 import { useRoom } from '../hooks/useRoom'
 import { useDevices, type DeviceSelection } from '../lib/devices'
-import type { LinkStats } from '../lib/RoomClient'
+import { SpeakerStage } from '../components/SpeakerStage'
 import { evaluateQuality } from '../lib/quality'
 import { AI_AGENT_ID } from '../lib/protocol'
 
@@ -32,7 +33,7 @@ interface MeetingRoomProps {
   onLogout: () => Promise<void>
 }
 
-/** 只剩两种布局：宫格 / 左侧访客栏。屏幕共享不再是一种"视图"，而是自动占据主舞台。 */
+/** 访客栏优先于默认布局，手机和桌面分别记住发言人视图和宫格位置。 */
 type ViewMode = 'grid' | 'sidebar'
 type PanelTab = 'chat' | 'people' | 'stats' | 'ai'
 
@@ -40,7 +41,7 @@ type PanelTab = 'chat' | 'people' | 'stats' | 'ai'
  * 会议主界面。
  *
  * 布局规则（有意做得很确定，避免"点了按钮又被自动切回去"）：
- *   - 没有人共享屏幕 → 宫格（或左侧栏）
+ *   - 没有人共享屏幕 → 默认跟随发言人，桌面端可以固定画面
  *   - 有人共享屏幕   → 屏幕占据主舞台，摄像头缩成右下角可拖动的小窗
  *   - 左侧栏模式     → 访客卡片竖排在左侧，主舞台在右边（两种情况下都可用）
  */
@@ -110,7 +111,7 @@ export function MeetingRoom({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
-      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return
+      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return
       if (!client) return
       if (e.key === 'm') client.setMicEnabled(!snapshot.micEnabled)
       if (e.key === 'v') client.setCamEnabled(!snapshot.camEnabled)
@@ -208,6 +209,8 @@ export function MeetingRoom({
 
   const screenTiles = tiles.filter((t) => t.screen)
   const hasScreen = screenTiles.length > 0
+  const { mobile, speaker, pinned, setPinnedKey, gallery, setGallery } = useMeetingLayout(tiles, snapshot.speakers)
+  const spotlight = !gallery && view === 'grid' && !hasScreen ? speaker : undefined
 
   // 三类瞬时消息分开渲染（都来自同一条 reaction 消息）：
   //   flashes = 带文字的弹幕；actions = 互动动效；plainReactions = 角落里的表情浮层
@@ -222,45 +225,54 @@ export function MeetingRoom({
     : selected?.screen ? selected : screenTiles[0]
   const quality = evaluateQuality(snapshot.connection === 'connected' ? snapshot.stats : null)
   const showStats = () => { setTab('stats'); setPanelOpen(true) }
-  // 顶部"谁在说话"：把 participantId 换成显示名
-  const speakerNames = snapshot.speakers
-    .map((sp) => (sp.participantId === snapshot.self?.id ? '我' : (snapshot.participants.find((p) => p.id === sp.participantId)?.name ?? '')))
-    .filter((n) => n !== '')
+  const copyRoom = async () => {
+    try {
+      await navigator.clipboard.writeText(roomId)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch {
+      setShareOpen(true)
+    }
+  }
 
   return (
-    <div className="meeting-room theme-meeting flex h-full flex-col bg-[var(--bg)]">
+    <div className={`meeting-room theme-meeting flex h-full flex-col bg-[var(--bg)] ${mobile ? 'meeting-phone' : 'meeting-desktop'}${spotlight ? ' meeting-focus' : ''}`}>
       <header className="meeting-topbar relative z-20 flex shrink-0 items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-5">
-        <span className="meeting-brand" aria-label="Easylive">e<span>.</span></span>
-        <span className="meeting-topbar-divider" />
-        <div className="meeting-title-group">
-          <span className="meeting-title-label">正在进行的会议</span>
-          <span className="meeting-room-name" title={roomId}>{roomId}</span>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            void navigator.clipboard?.writeText(roomId).then(
-              () => {
-                setCopied(true)
-                window.setTimeout(() => setCopied(false), 1500)
-              },
-              () => {},
-            )
-          }}
-          title="复制会议号"
-          aria-label={copied ? '会议号已复制' : '复制会议号'}
-          className="meeting-icon-button"
-        >
-          {copied ? <IconCheck size={15} /> : <IconCopy size={15} />}
-        </button>
-        <ConnectionPill connection={snapshot.connection} />
-        <button type="button" onClick={() => { setTab('people'); setPanelOpen(true) }} className="meeting-participants" title="查看参会成员">
-          {snapshot.participants.length} 人在线
-        </button>
-        {hasScreen && (
-          <span className="meeting-screen-indicator rounded bg-[var(--brand-tint)] px-1.5 py-0.5 text-[11px] text-[var(--brand)]">
-            正在共享屏幕
-          </span>
+        {mobile ? (
+          <div className="phone-heading">
+            <button type="button" onClick={copyRoom} title="复制会议号" className="truncate">
+              {copied ? '会议号已复制' : roomId}
+            </button>
+            <button type="button" onClick={showStats} className="phone-network" title={`查看网络统计 · ${quality.label}`}>
+              <Signal size={17} strokeWidth={3} className={quality.text} />
+              <span className={snapshot.connection === 'connected' ? 'sr-only' : ''}>
+                <ConnectionPill connection={snapshot.connection} />
+              </span>
+              {snapshot.connection === 'connected' && location.protocol === 'https:' && (
+                <span className="phone-lock" aria-label="信令使用安全连接"><IconLock size={15} /></span>
+              )}
+            </button>
+          </div>
+        ) : (
+          <>
+            <span className="meeting-brand" aria-label="Easylive">e<span>.</span></span>
+            <span className="meeting-topbar-divider" />
+            <button type="button" className="meeting-room-name" onClick={copyRoom} title="复制会议号">
+              {copied ? '会议号已复制' : roomId}
+            </button>
+            <button type="button" className="meeting-quality" onClick={showStats} title="查看网络统计"
+              aria-label={`查看网络统计 · ${quality.label}`}>
+              <Signal size={28} strokeWidth={3} className={quality.text} />
+              <span className={snapshot.connection === 'connected' ? 'sr-only' : ''}>
+                <ConnectionPill connection={snapshot.connection} />
+              </span>
+            </button>
+            {hasScreen && (
+              <span className="meeting-screen-indicator rounded bg-[var(--brand-tint)] px-1.5 py-0.5 text-[11px] text-[var(--brand)]">
+                正在共享屏幕
+              </span>
+            )}
+          </>
         )}
         {/* 录制红点：**全员可见**。"有人在录我"不该只有主持人知道。
             状态来自服务端广播与入会快照，不是本地猜测。 */}
@@ -278,26 +290,11 @@ export function MeetingRoom({
             )}
           </span>
         )}
-        {speakerNames.length > 0 && (
-          <span className="meeting-speaker-indicator flex items-center gap-1.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] text-emerald-300">
-            <span className="flex h-3 items-end gap-[2px]">
-              <span className="w-[2px] animate-pulse rounded-sm bg-emerald-400" style={{ height: '60%' }} />
-              <span className="w-[2px] animate-pulse rounded-sm bg-emerald-400" style={{ height: '100%' }} />
-              <span className="w-[2px] animate-pulse rounded-sm bg-emerald-400" style={{ height: '40%' }} />
-            </span>
-            <span className="truncate">{speakerNames.join('、')} 正在说话</span>
-          </span>
-        )}
-
-        <div className="meeting-topbar-right ml-auto flex items-center gap-3">
-          <button type="button" className="meeting-quality hover:brightness-125" onClick={showStats} title="查看网络统计">
-            <span className={`h-2 w-2 rounded-full ${quality.dot}`} />
-            <span className={`text-[11px] font-medium ${quality.text}`}>{quality.label}</span>
+        {!mobile && (
+          <button type="button" onClick={() => setShareOpen(true)} className="meeting-invite ml-auto">
+            <UserPlus size={20} />邀请参会
           </button>
-          <StatsInline stats={snapshot.stats} />
-          {user && <span className="meeting-account" title={`已登录：${user.username}`}>{user.displayName || user.username} · {user.role === 'admin' ? '管理员' : '成员'}</span>}
-          <button type="button" onClick={() => setShareOpen(true)} className="meeting-invite">邀请参会 <span aria-hidden="true">↗</span></button>
-        </div>
+        )}
       </header>
 
       {snapshot.connection === 'reconnecting' && (
@@ -358,7 +355,7 @@ export function MeetingRoom({
               位置在**中下**（原来是 left-4 贴左下角）——和弹幕一样居中，
               否则同一个功能会出现"有的在中间、有的在左下角"两种位置。 */}
           {plainReactions.length > 0 && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-28 z-10 flex flex-col-reverse items-center gap-2">
+            <div className="pointer-events-none absolute inset-x-0 meeting-reaction-overlay z-10 flex flex-col-reverse items-center gap-2">
               {plainReactions.map((r) => (
                 <div
                   key={r.id}
@@ -378,7 +375,7 @@ export function MeetingRoom({
             中间是表情，右边是文字。6 秒后由 RoomClient 自动移除。
           */}
           {flashes.length > 0 && (
-            <div className="pointer-events-none absolute inset-x-0 bottom-24 z-20 flex flex-col items-center gap-1.5 px-6">
+            <div className="pointer-events-none absolute inset-x-0 meeting-reaction-overlay z-20 flex flex-col items-center gap-1.5 px-6">
               {flashes.map((r) => (
                 // 形式按需求定：`用户名：内容`（自己发的是"我：内容"）
                 <div
@@ -400,7 +397,7 @@ export function MeetingRoom({
             // 这样多朵花会从底部不同位置升起，而不是叠在同一个点上
             <div
               key={r.id}
-              className="action-pop pointer-events-none absolute bottom-20 z-20 text-3xl"
+              className="action-pop pointer-events-none absolute meeting-reaction-overlay z-20 text-3xl"
               style={{ left: `${8 + (r.x ?? 0.5) * 84}%` }}
               aria-hidden="true"
             >
@@ -411,6 +408,15 @@ export function MeetingRoom({
           <div className="meeting-stage min-h-0 flex-1 overflow-y-auto px-4 pb-24">
             {tiles.length === 0 ? (
               <p className="py-24 text-center text-sm text-neutral-500">等待其他人加入…</p>
+            ) : spotlight && !mobile ? (
+              <SpeakerStage active={spotlight} tiles={tiles} pinned={pinned} onPin={setPinnedKey} />
+            ) : spotlight ? (
+              <StageWithPip
+                key="speaker"
+                stage={spotlight}
+                camera={spotlight.isLocal ? null : tiles.find(t => t.isLocal && !t.screen) ?? null}
+                focus
+              />
             ) : view === 'sidebar' && activeTile ? (
               <SidebarLayout
                 active={activeTile}
@@ -423,7 +429,7 @@ export function MeetingRoom({
                 stage={activeTile}
                 // 右下角只放"当前共享屏幕那位"的摄像头；其他访客不在这里出现
                 // （想看全部就切到左侧访客栏布局）
-                presenterCam={
+                camera={
                   tiles.find((t) => t.owner === activeTile.owner && !t.screen) ?? null
                 }
                 onToggleSidebar={() => setView('sidebar')}
@@ -434,6 +440,18 @@ export function MeetingRoom({
           </div>
 
           <ControlBar
+            mobile={mobile}
+            gallery={gallery}
+            onToggleGallery={() => {
+              setGallery(!gallery)
+              setView('grid')
+            }}
+            peopleOpen={panelOpen && tab === 'people'}
+            participantCount={snapshot.participants.length}
+            onPeople={() => {
+              setPanelOpen(!(panelOpen && tab === 'people'))
+              setTab('people')
+            }}
             micEnabled={snapshot.micEnabled}
             camEnabled={snapshot.camEnabled}
             screenSharing={!!snapshot.screenStream}
@@ -471,7 +489,6 @@ export function MeetingRoom({
               runAction('切换摄像头失败', client?.switchCamera(id))
             }}
             handRaised={snapshot.hands.includes(snapshot.self?.id ?? '')}
-            dataChannelReady={snapshot.dataChannelReady}
             canPublish={snapshot.grants?.canPublish ?? true}
             canPublishData={snapshot.grants?.canPublishData ?? true}
             whiteboardOpen={whiteboardOpen}
@@ -605,18 +622,20 @@ export function MeetingRoom({
 }
 
 /**
- * 屏幕共享布局：屏幕占满主舞台（contain 显示，文字不被裁切），
- * **当前共享屏幕那位的摄像头**缩成一个小窗浮在上面，可用鼠标拖动到任意位置
+ * 共享屏幕完整呈现，浮窗显示共享者。手机发言人模式铺满舞台，浮窗显示自己。
+ * 小窗可在舞台范围内拖动
  * （双击回到右下角默认位置）。
  */
 function StageWithPip({
   stage,
-  presenterCam,
+  camera,
+  focus = false,
   onToggleSidebar,
 }: {
   stage: Tile
-  presenterCam: Tile | null
-  onToggleSidebar: () => void
+  camera: Tile | null
+  focus?: boolean
+  onToggleSidebar?: () => void
 }) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const pipRef = useRef<HTMLDivElement>(null)
@@ -629,12 +648,11 @@ function StageWithPip({
     originY: number
     maxX: number
     maxY: number
-    w: number
-    h: number
     moved: boolean
   } | null>(null)
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (!e.isPrimary) return
     const wrap = wrapRef.current
     const pip = pipRef.current
     if (!wrap || !pip) return
@@ -647,8 +665,6 @@ function StageWithPip({
       originY: pr.top - wr.top,
       maxX: wr.width - pr.width,
       maxY: wr.height - pr.height,
-      w: wr.width,
-      h: wr.height,
       moved: false,
     }
     // 捕获指针：拖到窗口外面也能继续收到 move 事件
@@ -657,7 +673,7 @@ function StageWithPip({
 
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current
-    if (!d) return
+    if (!e.isPrimary || !d) return
     const dx = e.clientX - d.pointerX
     const dy = e.clientY - d.pointerY
     if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return // 抖动阈值，避免误判为拖动
@@ -669,29 +685,29 @@ function StageWithPip({
   }
 
   const endDrag = (e: React.PointerEvent) => {
+    if (!e.isPrimary) return
     drag.current = null
     pipRef.current?.releasePointerCapture(e.pointerId)
   }
 
-  // 窗口尺寸变化后把小窗夹回可视范围内，避免"拖出去就找不回来了"
+  // 舞台会因旋转、弹出提示或展开侧栏改变尺寸，拖动过的小窗也要避开底栏。
   useEffect(() => {
-    if (!pos) return
-    const onResize = () => {
-      const wrap = wrapRef.current
-      const pip = pipRef.current
-      if (!wrap || !pip) return
-      const wr = wrap.getBoundingClientRect()
-      const pr = pip.getBoundingClientRect()
-      setPos((p) =>
-        p ? { x: clamp(p.x, 0, Math.max(0, wr.width - pr.width)), y: clamp(p.y, 0, Math.max(0, wr.height - pr.height)) } : p,
-      )
-    }
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [pos])
+    const wrap = wrapRef.current
+    const pip = pipRef.current
+    if (!wrap || !pip) return
+    const observer = new ResizeObserver(() => {
+      setPos(p => p && ({
+        x: clamp(p.x, 0, Math.max(0, wrap.clientWidth - pip.offsetWidth)),
+        y: clamp(p.y, 0, Math.max(0, wrap.clientHeight - pip.offsetHeight)),
+      }))
+    })
+    observer.observe(wrap)
+    observer.observe(pip)
+    return () => observer.disconnect()
+  }, [camera?.stream])
 
   return (
-    <div ref={wrapRef} className="relative h-full min-h-0 overflow-hidden">
+    <div className={`relative h-full min-h-0 overflow-hidden${focus ? ' phone-speaker' : ''}`}>
       <VideoTile
         stream={stage.stream}
         label={stage.label}
@@ -702,23 +718,26 @@ function StageWithPip({
         muted={stage.muted}
         badge={stage.badge}
         speaking={stage.speaking}
+        thumbnail={focus}
         onToggleSidebar={onToggleSidebar}
         fit="stage"
       />
 
-      {presenterCam?.stream && (
-        <div
-          ref={pipRef}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onDoubleClick={() => setPos(null)}
-          style={pos ? { left: pos.x, top: pos.y } : { right: 12, bottom: 12 }}
-          title="拖动可移动位置，双击回到右下角"
-          className="absolute w-28 cursor-grab touch-none select-none active:cursor-grabbing sm:w-40"
-        >
-          <PipVideo stream={presenterCam.stream} label={presenterCam.label} />
+      {camera?.stream && (
+        <div ref={wrapRef} className="pip-bounds pointer-events-none absolute inset-0">
+          <div
+            ref={pipRef}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onDoubleClick={() => setPos(null)}
+            style={pos ? { left: pos.x, top: pos.y } : { right: 12, bottom: 12 }}
+            title="拖动可移动位置，双击回到右下角"
+            className="camera-pip pointer-events-auto absolute w-28 cursor-grab touch-none select-none active:cursor-grabbing sm:w-40"
+          >
+            <PipVideo stream={camera.stream} label={camera.label} mirrored={focus && camera.isLocal} />
+          </div>
         </div>
       )}
     </div>
@@ -726,7 +745,7 @@ function StageWithPip({
 }
 
 /** 小窗里的画面：不挂任何交互（拖动与双击都由外层容器负责） */
-function PipVideo({ stream, label }: { stream: MediaStream | null; label: string }) {
+function PipVideo({ stream, label, mirrored }: { stream: MediaStream; label: string; mirrored: boolean }) {
   const ref = useRef<HTMLVideoElement>(null)
   useEffect(() => {
     const el = ref.current
@@ -737,7 +756,7 @@ function PipVideo({ stream, label }: { stream: MediaStream | null; label: string
 
   return (
     <div className="relative overflow-hidden rounded-lg bg-black shadow-lg ring-1 ring-white/15">
-      <video ref={ref} autoPlay playsInline muted className="aspect-video w-full object-cover" />
+      <video ref={ref} autoPlay playsInline muted aria-label={label} className={`aspect-video w-full object-cover${mirrored ? ' -scale-x-100' : ''}`} />
       <span className="absolute bottom-1 left-1 max-w-[90%] truncate rounded bg-black/60 px-1 text-[10px] text-white/90">
         {label}
       </span>
@@ -826,22 +845,6 @@ function ConnectionPill({ connection }: { connection: string }) {
   return (
     <span className={`inline-flex items-center h-7 rounded-lg px-2 text-[11px] font-medium border border-white/5 ${style[connection] ?? style.idle}`}>
       {text[connection] ?? connection}
-    </span>
-  )
-}
-
-function StatsInline({ stats }: { stats: LinkStats | null }) {
-  if (!stats || !stats.candidateType) return null
-  return (
-    <span className="hidden items-center gap-3 font-mono text-[11px] text-neutral-500 xl:flex">
-      <span>RTT {stats.rttMs}ms</span>
-      <span>丢包 {stats.lossRate}%</span>
-      <span>↑{stats.outKbps}</span>
-      <span>↓{stats.inKbps}</span>
-      <span
-        className={stats.candidateType === 'relay' ? 'text-amber-400' : ''}
-        title={candidateTypeHint(stats.candidateType)}
-      >{candidateTypeLabel(stats.candidateType)}</span>
     </span>
   )
 }

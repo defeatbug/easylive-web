@@ -34,18 +34,20 @@ PROBE_URL=https://localhost:5174 PROBE_API=http://localhost:8080 node scripts/do
 测试账号：`alice/AlicePass123!`（主持人）、`bob/BobPass12345!`（成员）、`admin/AdminPass123!`（管理员）。
 **必须用不同账号**：同一账号在两处登录会被单点登录规则踢掉。
 
-## 多人宫格与移动端
+## 桌面和手机的发言人视图与多人宫格
 
 使用 Node 22.18+ 或 24+ 运行 `pnpm test`，无需启动服务。布局单测覆盖 1 至 32 人和不同的舞台尺寸。
 
 浏览器验证需独立的本地测试服务，后端设置 `AUTH_MODE=off` 和 `ROOM_MAX_PARTICIPANTS=16`。
-两个 Chrome 页面实际收发音视频，另外 9 名访客通过 WebSocket 入会，只参与信令。
+发言人测试中，三个 Chrome 页面收发音视频，测试脚本控制发言顺序。宫格测试由两个 Chrome 页面收发音视频，另外 9 名访客只接入信令。
 脚本使用模拟摄像头代替系统选屏，在桌面和手机尺寸下检查视频重叠、底栏可见性和翻页前后的音频进度。
 
 ```bash
+PROBE_URL=https://localhost:5173 node scripts/layout-probe.mjs
 PROBE_URL=https://localhost:5173 node scripts/grid-probe.mjs
 # Chrome 触屏模式，使用 CDP 模拟安全区并实际点击离会
 PROBE_URL=https://localhost:5173 node scripts/mobile-toolbar-probe.mjs
+PROBE_URL=https://localhost:5173 node scripts/mobile-speaker-probe.mjs
 ```
 
 ## 设备恢复与断线重连
@@ -86,14 +88,15 @@ TCP 候选。中继模式将浏览器的 `iceTransportPolicy` 设为 `relay`，�
 |---|---|---|
 | `media-probe.mjs` | 双向音视频、实际线路、发布和订阅连接恢复、重试上限及手动重建 | 4 种线路 |
 | `ui-probe.mjs` | 会前设备开关、首次发布和权限重试时的轨道状态、双人画面、入会超过 25 秒后刷新恢复同一身份 | 19 |
+| `mobile-speaker-probe.mjs` | 三人真实媒体，模拟发言人变化，检查短音抑制、拖动旋转、设备、面板、共享和离会 | 3 组 |
 | `mobile-toolbar-probe.mjs` | 底栏按钮处于屏幕安全区、触摸位置未被遮挡、「更多」开合及横竖屏离会 | 5 种尺寸 |
-| `grid-probe.mjs` | 11 人翻页与音视频、手机横竖屏与底栏、聊天侧栏与屏幕共享、末页成员离会 | 4 组 |
+| `grid-probe.mjs` | 11 人翻页与音视频、发言人小窗滚动与固定、手机横竖屏与底栏、聊天侧栏与屏幕共享、末页成员离会 | 5 组 |
 | `recovery-probe.mjs` | 首次信令失败重试、会中开关刷新、纯音频补视频、短断线状态同步、宽限期内重建媒体、超时重连双向画面 | 6 组 |
-| `dock-probe.mjs` | 左下角表情/互动按钮组；弹幕格式`我：内容`；**接收方**也看到弹幕与互动动效；花朵横向随机；弹幕同时进聊天 | 14 |
+| `dock-probe.mjs` | 更多菜单中的表情与互动；弹幕格式`我：内容`；**接收方**也看到弹幕与互动动效；花朵横向随机；弹幕同时进聊天 | 14 |
 | `wb-new-probe.mjs` | 白板：撤销**只删自己的笔画**（连按两次第二次被拒）；缩放 100→125→80→重置；缩放是本地视图（对方仍 100%）；刷新后自动回会；迟到者从入会快照恢复；清空对所有人一致 | 14 |
 | `rec-auth-probe.mjs` | 录制授权按**房间归属**：主持人能看能下自己会议的录制；普通成员看不到（403）；管理员全部可见；未登录 401 | 9 |
 | `avatar-probe.mjs` | 会议内头像：开摄像头显示画面；关摄像头瓦片回落头像图片；**对方**也看到我的头像 | 5 |
-| `layout-probe.mjs` | 底部一行三块（左中右）、同高 48px、不压视频、表情面板向上弹出 | 7 |
+| `layout-probe.mjs` | 桌面三人自动跟随、固定与解除、四组尺寸及侧栏、共享恢复和离会 | 3 组 |
 | `ui-account-probe.mjs` | 登录/注册/账号弹窗：焦点锁、Tab 不跑出、Escape、焦点归还、改资料、头像上传/移除、退出、窄屏不溢出 | 42 |
 | `rec-probe.mjs` | 录制启停、文件落盘、清单 | 17 |
 | `screen-audio-probe.mjs` | 屏幕共享系统音频 + 文字优先 | 13 |

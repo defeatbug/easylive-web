@@ -1,0 +1,247 @@
+.meeting-desktop {
+  --header-height: clamp(56px, 7.55dvh, 80px);
+  --dock-height: clamp(70px, 9.3dvh, 98px);
+  --dock-bottom: clamp(10px, 1.8dvh, 20px);
+  --dock-space: calc(var(--dock-height) + var(--dock-bottom) + 14px);
+}
+.meeting-desktop .meeting-topbar {
+  height: var(--header-height);
+  padding: 0 clamp(16px, 1.7vw, 30px);
+  gap: clamp(12px, 1.45vw, 24px);
+  border: none;
+  background: transparent;
+  color: white;
+  text-shadow: 0 1px 6px #0008;
+}
+.meeting-brand {
+  display: grid;
+  grid-auto-flow: column;
+  place-content: center;
+  flex: none;
+  width: clamp(36px, 4.5dvh, 48px);
+  aspect-ratio: 1;
+  border-radius: 26%;
+  background: #1162ed;
+  font-size: clamp(21px, 2.6dvh, 28px);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -.06em;
+  text-shadow: none;
+}
+.meeting-topbar-divider { width: 1px; flex: none; height: 35%; background: #ffffff38; }
+.meeting-room-name {
+  min-width: 0;
+  max-width: 45vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: clamp(18px, 1.65vw, 25px);
+  font-weight: 550;
+  letter-spacing: .03em;
+  text-shadow: inherit;
+}
+.meeting-quality { display: flex; gap: 8px; align-items: center; min-height: 44px; }
+.meeting-invite {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: clamp(38px, 4.5dvh, 48px);
+  padding: 0 clamp(14px, 1.5vw, 24px);
+  background: #008cf5;
+  border-radius: 12px;
+  font-size: clamp(14px, 1.2vw, 18px);
+  font-weight: 550;
+  box-shadow: 0 2px 10px #003a822e;
+}
+.meeting-invite:hover { background: #0679e4; }
+.meeting-desktop .meeting-stage { padding: 10px 16px var(--dock-space); }
+.meeting-desktop.meeting-focus .meeting-stage { padding: 0; overflow: hidden; }
+/* 有提示条或侧面板时让出顶栏，避免遮住重试按钮或面板标签。 */
+.meeting-desktop.meeting-focus .meeting-topbar + .meeting-body:not(:has(.meeting-sidepanel)) {
+  margin-top: calc(-1 * var(--header-height));
+  --overlay-header: var(--header-height);
+}
+
+/* 主画面与缩略图都只裁剪摄像头。共享屏幕走独立的完整画面布局。 */
+.speaker-stage {
+  position: relative;
+  height: 100%;
+  --rail-gap: clamp(8px, 1.5cqh, 16px);
+  --rail-edge: clamp(12px, 1.4cqw, 24px);
+  --rail-top: calc(var(--overlay-header, 0px) + min(3.2cqh, 34px));
+  --rail-room: calc(100cqh - var(--rail-top) - var(--dock-space));
+  --rail-item: clamp(60px, min(11.2cqw, 15.75cqh, (var(--rail-room) - 3 * var(--rail-gap)) / 4), 186px);
+  --rail-width: max(94px, var(--rail-item) * 1.39);
+}
+.speaker-stage .tm-anim-tile { border: none; border-radius: inherit; box-shadow: none; }
+.speaker-stage video { object-fit: cover; }
+.speaker-stage > .tm-anim-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(to bottom, #080c13ce, transparent 15%),
+    linear-gradient(to top, #080b12d9, transparent 24%);
+}
+.speaker-stage > .tm-anim-tile > .video-identity {
+  left: clamp(18px, 2.35cqw, 40px);
+  right: auto;
+  bottom: calc(var(--dock-bottom) + var(--dock-height) / 2);
+  transform: translateY(50%);
+  max-width: calc((100% - var(--dock-width)) / 2 - 4cqw);
+  color: white;
+  text-shadow: 0 1px 5px #000b;
+}
+.speaker-stage > .tm-anim-tile > .video-identity > span:first-child {
+  border: none;
+  padding: 0;
+  color: white;
+  gap: 14px;
+  background: transparent;
+  backdrop-filter: none;
+  font-size: clamp(17px, 1.5cqw, 22px);
+  line-height: 1.5;
+}
+.speaker-stage .voice-meter { display: block; flex: none; width: 32px; height: 24px; color: #44eb8f; }
+.speaker-stage .video-actions, .speaker-stage .video-hint, .speaker-follow {
+  top: calc(var(--overlay-header, 0px) + 8px);
+  z-index: 2;
+}
+.speaker-stage .video-actions { right: calc(var(--rail-width) + 2 * var(--rail-edge)); }
+.speaker-stage > .tm-anim-tile:fullscreen .video-actions { top: 16px; right: 16px; }
+.speaker-follow {
+  position: absolute;
+  left: var(--rail-edge);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 9px 14px;
+  color: white;
+  font-size: 14px;
+  border-radius: 24px;
+  background: #101621bd;
+}
+.speaker-follow:hover { background: #101621ef; }
+.speaker-rail {
+  position: absolute;
+  inset: var(--rail-top) var(--rail-edge) var(--dock-space) auto;
+  margin-block: auto;
+  max-height: calc(4 * var(--rail-item) + 3 * var(--rail-gap));
+  width: var(--rail-width);
+  display: flex;
+  flex-direction: column;
+  gap: var(--rail-gap);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff80 transparent;
+}
+.speaker-rail > button {
+  flex: none;
+  width: 100%;
+  height: var(--rail-item);
+  border-radius: clamp(10px, 1cqw, 16px);
+  overflow: hidden;
+  border: 1px solid #ffffff96;
+  background: var(--surface-2);
+  box-shadow: 0 3px 12px #0002;
+}
+.speaker-rail > button:first-child { margin-top: auto; }
+.speaker-rail > button:last-child { margin-bottom: auto; }
+.speaker-rail > button.is-speaking { border-color: #4bdd89; }
+.speaker-rail > button:is(:hover, :focus-visible) { outline: 2px solid white; outline-offset: -2px; }
+.speaker-rail button.quiet-video:not(:hover, :focus-visible) .video-identity {
+  opacity: 0;
+}
+.speaker-rail .tm-anim-tile > .flex:first-child > div {
+  width: min(52px, 52%);
+  height: auto;
+  aspect-ratio: 1;
+  font-size: 18px;
+}
+.speaker-rail .video-identity { inset: auto 5px 5px; }
+.speaker-rail .voice-meter { height: 14px; width: 14px; }
+
+/* 以面板占用后的舞台宽度为准，独立保留退出按钮。 */
+.meeting-desktop main { --dock-width: min(824px, 76cqw); }
+.meeting-desktop .meeting-toolbar {
+  --tool-font: clamp(12px, 1.03cqw, 15px);
+  --tool-icon: clamp(24px, 2.28cqw, 34px);
+  bottom: var(--dock-bottom);
+  margin-inline: auto;
+  width: var(--dock-width);
+  height: var(--dock-height);
+  padding: 0 clamp(14px, 2cqw, 30px) 0 clamp(12px, 1.7cqw, 26px);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: clamp(16px, 3cqw, 46px);
+  border-radius: 64px;
+  background: #18191dd1;
+  backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 #ffffff21, 0 6px 26px #0002;
+}
+.meeting-desktop .meeting-toolbar-inner {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  height: 78%;
+}
+.meeting-desktop .meeting-toolbar :is(.tm-tool, .tm-picker-main) {
+  gap: clamp(5px, 1dvh, 11px);
+  border-radius: 18px;
+  color: #fafafa;
+}
+.meeting-desktop .meeting-toolbar :is(.tm-tool, .tm-picker-main) svg {
+  width: var(--tool-icon);
+  height: var(--tool-icon);
+}
+.meeting-desktop .meeting-toolbar :is(.tm-tool:hover, .tm-picker-tool:hover) { background: #ffffff12; }
+.meeting-desktop .meeting-toolbar .tm-picker-main-off { color: #ff8e92; }
+.meeting-desktop .meeting-toolbar .tm-tool-active { color: #68c5ff; background: #0a80e72b; }
+.meeting-desktop .tm-picker-arrow-tool {
+  top: 10%;
+  right: 0;
+  width: 22px;
+  height: 22px;
+  opacity: 0;
+}
+.meeting-desktop .tm-picker-tool:is(:hover, :focus-within) .tm-picker-arrow-tool { opacity: 1; }
+.meeting-desktop .tm-leave {
+  position: relative;
+  justify-content: center;
+  gap: 7px;
+  height: clamp(40px, 4.4dvh, 46px);
+  width: clamp(76px, 6.6cqw, 98px);
+  font-size: clamp(14px, 1.1cqw, 16px);
+  background: #e44d50;
+  color: white;
+}
+.meeting-desktop .tm-leave::before {
+  content: "";
+  position: absolute;
+  left: max(-34px, -2.1cqw);
+  width: 1px;
+  height: 115%;
+  background: #ffffff26;
+}
+.meeting-desktop .tm-leave:hover { background: #d8363c; }
+.meeting-desktop .meeting-toolbar .tm-menu {
+  margin-bottom: 20px;
+  max-height: calc(100cqh - var(--dock-space) - var(--overlay-header, 0px));
+}
+.meeting-desktop .meeting-more-menu { width: 274px; padding: 8px; border-radius: 16px; }
+.meeting-desktop .meeting-more-menu .tm-menu-item { min-height: 39px; font-size: 14px; }
+.meeting-desktop .device-picker-tool .tm-menu { left: 0; translate: none; }
+@media (hover: none) {
+  .meeting-desktop .tm-picker-arrow-tool { opacity: 1; }
+}
+@container meeting (max-width: 980px) {
+  .meeting-desktop .meeting-toolbar { width: calc(100% - 28px); }
+  .speaker-stage > .tm-anim-tile > .video-identity {
+    bottom: var(--dock-space);
+    transform: none;
+    max-width: 60%;
+  }
+}
+@container meeting (max-width: 620px) {
+  .meeting-desktop .meeting-toolbar { padding-inline: 8px 12px; gap: 14px; --tool-font: 11px; }
+  .meeting-desktop .tm-leave { width: 62px; gap: 4px; font-size: 13px; }
+  .meeting-desktop .tm-leave::before { left: -8px; }
+  .meeting-desktop .tm-picker-arrow-tool { top: 0; right: -4px; width: 16px; }
+}

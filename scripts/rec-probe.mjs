@@ -22,8 +22,10 @@ await p.click('form button[type=submit]')
 await p.waitForTimeout(6000)
 check('以主持人身份进入会中', (await p.locator('button', { hasText: '离开' }).count()) > 0)
 
-const recordBtn = p.locator('button', { hasText: /^录制$/ }).first()
-check('工具栏出现"录制"按钮（主持人可见）', (await recordBtn.count()) > 0)
+const more = p.getByTitle('更多', { exact: true })
+await more.click()
+const recordBtn = p.getByRole('button', { name: '开始录制' })
+check('更多菜单出现"开始录制"按钮（主持人可见）', (await recordBtn.count()) > 0)
 await recordBtn.click()
 await p.waitForTimeout(1500)
 const indicator = await p.locator('text=录制中').count()
@@ -37,7 +39,8 @@ check('录制中服务端报告 active', during.recording?.active === true, `ses
 check('录制中已登记轨道文件', (during.recording?.files ?? 0) >= 1, `${during.recording?.files ?? 0} 路`)
 
 // 停止录制
-await p.locator('button', { hasText: /^录制中$/ }).first().click()
+await more.click()
+await p.getByRole('button', { name: '停止录制' }).click()
 await p.waitForTimeout(2500)
 check('停止后红点消失', (await p.locator('text=录制中').count()) === 0)
 
@@ -77,7 +80,8 @@ await p.screenshot({ path: '/tmp/uishot/12-recording-list.png' })
 // 表现是"录制按钮消失了"，很难联想到是刷新导致的。
 await p.reload({ waitUntil: 'domcontentloaded' })
 await p.waitForTimeout(6000)
-const afterReload = await p.locator('button', { hasText: /^录制$/ }).count()
+await more.click()
+const afterReload = await recordBtn.count()
 check('刷新后主持人身份保留（录制按钮仍在）', afterReload > 0, `按钮数 ${afterReload}`)
 const grants = await p.evaluate(() => window.__easyliveDebugSnapshot?.()?.grants ?? null)
 check('刷新后权限来自服务端（roomAdmin=true）', grants?.roomAdmin === true, JSON.stringify(grants))

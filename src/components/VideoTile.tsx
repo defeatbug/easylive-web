@@ -1,3 +1,4 @@
+import { AudioLines, Pin } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { openDetachedWindow, toggleFullscreen as requestFullscreen, togglePictureInPicture } from '../lib/multiWindow'
@@ -25,6 +26,7 @@ interface VideoTileProps {
   onToggleSidebar?: () => void
   /** 访客栏缩略图由外层选择按钮处理交互。 */
   thumbnail?: boolean
+  onPin?: () => void
   /** 左侧访客栏是否已展开（用于按钮的选中态） */
   sidebarOpen?: boolean
   /**
@@ -60,6 +62,7 @@ export function VideoTile({
   onToggleSidebar,
   sidebarOpen,
   thumbnail,
+  onPin,
   fit = 'tile',
   speaking = false,
 }: VideoTileProps) {
@@ -138,7 +141,7 @@ export function VideoTile({
       )}
 
       {/* 左下角名字条 */}
-      <div className="pointer-events-none absolute bottom-2.5 inset-x-2.5 flex items-center gap-1.5 whitespace-nowrap z-10">
+      <div className="video-identity pointer-events-none absolute bottom-2.5 inset-x-2.5 flex items-center gap-1.5 whitespace-nowrap z-10">
         <span className="flex min-w-0 items-center gap-1.5 rounded-md bg-black/65 backdrop-blur-md border border-white/10 px-2 py-0.5 text-xs font-medium text-white/90">
           {muted && (
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -146,6 +149,7 @@ export function VideoTile({
             </svg>
           )}
           <span className="truncate" title={label}>{label}</span>
+          {speaking && !muted && <AudioLines className="voice-meter" size={19} strokeWidth={3} aria-label="正在说话" />}
         </span>
         {screen && (
           <span className="rounded-md bg-sky-500/25 backdrop-blur-md border border-sky-400/30 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">屏幕共享</span>
@@ -154,7 +158,7 @@ export function VideoTile({
       </div>
 
       {hint && (
-        <div className="tm-anim-fade pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 rounded-md bg-black/75 px-2.5 py-1 text-[11px] text-white shadow-lg">
+        <div className="video-hint tm-anim-fade pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 rounded-md bg-black/75 px-2.5 py-1 text-[11px] text-white shadow-lg">
           {hint}
         </div>
       )}
@@ -162,7 +166,8 @@ export function VideoTile({
       {/* 右上角多窗口控件（悬停出现）：三个能力都来自浏览器原生 API——
           画中画浮动小窗、独立窗口（把这一路画面弹到单独窗口，可拖到副屏）、全屏。 */}
       {hasVideo && stream && !thumbnail && (
-        <div className={`absolute top-2 flex gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100 ${onToggleSidebar ? 'right-10' : 'right-2'}`}>
+        <div className={`video-actions absolute top-2 flex gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100 ${onToggleSidebar ? 'right-10' : 'right-2'}`}>
+          {onPin && <TileAction title="固定当前画面" onClick={onPin}><Pin size={14} /></TileAction>}
           <TileAction
             title="画中画（浮动小窗）"
             onClick={() => {

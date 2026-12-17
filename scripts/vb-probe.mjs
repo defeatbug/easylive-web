@@ -10,7 +10,14 @@ const mediapipeReqs = []
 p.on('request', (r) => { const u = r.url(); if (u.includes('/mediapipe/')) mediapipeReqs.push(u) })
 const consoleErrors = []
 const badStatus = []
-p.on('response', (r) => { if (r.status() >= 400 && !r.url().includes('/token')) badStatus.push(`${r.status()} ${r.url().split('/').slice(-1)[0] || r.url()}`) })
+p.on('response', response => {
+  const path = new globalThis.URL(response.url()).pathname
+  const status = response.status()
+  // 访客测试服务用这些响应表示未启用账号、令牌。检查其余请求，尤其是模型与 WASM。
+  if (path === '/auth/me' && status === 401) return
+  if (['/auth/login', '/token'].includes(path) && status === 501) return
+  if (status >= 400) badStatus.push(`${status} ${path}`)
+})
 p.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 160)) })
 
 const results = []
@@ -25,9 +32,9 @@ await p.click('form button[type=submit]')
 await p.waitForTimeout(5000)
 check('已进入会中页', (await p.locator('button', { hasText: '离开' }).count()) > 0)
 
-// 打开"特效"菜单并启用背景虚化
-const fx = p.locator('button', { hasText: '特效' }).first()
-check('工具栏出现"特效"入口（AI 功能）', (await fx.count()) > 0)
+// 从更多菜单启用背景虚化
+const fx = p.getByTitle('更多', { exact: true })
+check('工具栏出现"更多"入口', (await fx.count()) > 0)
 await fx.click(); await p.waitForTimeout(400)
 await p.screenshot({ path: '/tmp/uishot/5-fx-menu.png' })
 const blur = p.locator('button', { hasText: '背景虚化' }).first()
@@ -57,35 +64,26 @@ const state = await p.evaluate(() => {
 })
 check('开启后本机画面仍在播放', state.w > 0, `videoWidth=${state.w}`)
 check('没有出现失败提示', state.hasError === false)
-check('没有 4xx/5xx 资源请求', badStatus.length === 0, badStatus.slice(0,3).join(' | ') || '无')
+check('没有意外的 4xx/5xx 资源响应', badStatus.length === 0, badStatus.slice(0,3).join(' | ') || '无')
 await p.screenshot({ path: '/tmp/uishot/6-vb-on.png' })
 
 // ---- 弹层互斥回归：点开另一个浮层时，前一个必须自动关闭 ----
 const countMenus = () => p.$$eval('.tm-menu', (els) => els.filter((e) => e.getBoundingClientRect().height > 0).length)
-const moreBtn = p.locator('button', { hasText: '更多' }).first()
-const emojiBtn = p.locator('button', { hasText: '表情' }).first()
-await emojiBtn.click(); await p.waitForTimeout(350)
-const afterEmoji = await countMenus()
-await moreBtn.click(); await p.waitForTimeout(350)
+await p.getByTitle('选择设备', { exact: true }).first().click()
+const afterDevices = await countMenus()
+await fx.click()
 const afterMore = await countMenus()
-check('打开表情浮层时只有一个浮层', afterEmoji === 1, `可见浮层=${afterEmoji}`)
-check('再点"更多"时表情浮层已自动关闭（不再互相覆盖）', afterMore === 1, `可见浮层=${afterMore}`)
-// 点空白处应关闭
-await p.mouse.click(700, 400); await p.waitForTimeout(350)
-const afterOutside = await countMenus()
-check('点击空白处浮层关闭', afterOutside === 0, `可见浮层=${afterOutside}`)
-// 特效浮层里不应该再有"纯色背景"
-const fxBtn2 = p.locator('button', { hasText: /特效|已开启/ }).first()
-await fxBtn2.click(); await p.waitForTimeout(350)
-const fxItems = await p.$$eval('.tm-menu', (els) => els.map((e) => e.innerText).join('|'))
-check('特效菜单只剩"关闭/背景虚化"（纯色已移除）', fxItems.includes('背景虚化') && !fxItems.includes('纯色'), fxItems.replace(/\s+/g, ' ').slice(0, 40))
-await p.mouse.click(700, 400); await p.waitForTimeout(250)
-
-// 关掉特效，确认能恢复
-const fxOn = p.locator('button', { hasText: '已开启' }).first()
+check('打开设备列表时只有一个浮层', afterDevices === 1)
+check('再点更多时自动关掉设备列表', afterMore === 1 && await blur.isVisible())
+await p.mouse.click(70, 150)
+check('点击空白处浮层关闭', await countMenus() === 0)
+await fx.click()
+const fxItems = await p.locator('.meeting-more-menu').innerText()
+check('背景功能只保留虚化开关', fxItems.includes('背景虚化') && !fxItems.includes('纯色'))
+const fxOn = p.getByRole('button', { name: '关闭背景虚化' })
+check('虚化启用后可关闭', await fxOn.isVisible())
 if (await fxOn.count()) {
-  await fxOn.click(); await p.waitForTimeout(400)
-  await p.locator('button', { hasText: '关闭' }).first().click()
+  await fxOn.click()
   await p.waitForTimeout(1500)
   const off = await p.evaluate(() => (window.__easyliveDebugSnapshot?.() ?? null))
   check('可以关闭并恢复原画面', off?.virtualBackground === 'off', `当前=${off?.virtualBackground}`)

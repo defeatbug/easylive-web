@@ -38,7 +38,11 @@ export function MeetingGrid({ tiles, anchor, onAnchor }: Props) {
   const [size, setSize] = useState({ width: 0, height: 0 })
   useLayoutEffect(() => {
     const el = container.current!
-    const measure = () => setSize({ width: el.clientWidth, height: el.clientHeight })
+    const measure = () => {
+      // clientHeight 会四舍五入，末页单张画面可能挤入翻页栏。
+      const { width, height } = el.getBoundingClientRect()
+      setSize({ width: Math.floor(width), height: Math.floor(height) })
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(el)

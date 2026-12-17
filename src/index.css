@@ -229,25 +229,6 @@ body {
   color: var(--brand);
   background: color-mix(in srgb, var(--brand-tint) 80%, var(--brand));
 }
-/* 关闭态（静音/关摄像头）用红色语义，和腾讯会议一致 */
-/* 录制中：红色语义（与"关闭态"共用红色家族，但更醒目，因为它是持续状态） */
-.tm-tool-recording {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-}
-.tm-tool-recording:hover:not(:disabled) {
-  color: color-mix(in srgb, var(--danger) 75%, white);
-  background: color-mix(in srgb, var(--danger) 20%, transparent);
-}
-
-.tm-tool-off {
-  color: var(--danger);
-}
-.tm-tool-off:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  color: var(--danger);
-}
-
 /* 退出会议按钮：危险语义，悬停语言与工具栏统一（背景变化 + 0.15s 过渡） */
 .tm-leave {
   background: var(--danger);
@@ -840,18 +821,7 @@ body {
   padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
     env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
-.meeting-topbar { height: 60px; display: flex; align-items: center; }
-.meeting-brand { display: flex; width: 32px; height: 32px; flex: none; align-items: center; justify-content: center; border-radius: 9px; background: #1768ee; color: #fff; font-size: 18px; line-height: 1; font-weight: 800; letter-spacing: -.08em; }
-.meeting-brand span { color: #92c8ff; }
-.meeting-topbar-divider { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
-.meeting-title-group { display: flex; min-width: 0; flex-direction: column; justify-content: center; gap: 1px; }
-.meeting-title-label { white-space: nowrap; color: var(--text-mute); font-size: 10px; line-height: 1.2; }
-.meeting-room-name { display: block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 13px; font-weight: 650; line-height: 1.3; }
-.meeting-icon-button { display: grid; width: 30px; height: 30px; flex: none; place-items: center; border-radius: 8px; color: var(--text-dim); transition: background .15s, color .15s; }
-.meeting-icon-button:hover { background: var(--surface-3); color: var(--text); }
-.meeting-participants { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-dim); font-size: 11px; font-weight: 600; cursor: pointer; transition: color .15s, border-color .15s; }
-.meeting-participants:hover { color: var(--brand); border-color: var(--brand); }
-.meeting-screen-indicator, .meeting-recording-indicator, .meeting-speaker-indicator {
+.meeting-screen-indicator, .meeting-recording-indicator {
   display: inline-flex;
   align-items: center;
   height: 28px;
@@ -861,22 +831,8 @@ body {
   font-size: 11px;
   font-weight: 600;
 }
-.meeting-quality { display: inline-flex; align-items: center; height: 28px; gap: 7px; padding: 0 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); font-size: 11px; }
-.meeting-account { display: block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; line-height: 26px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); color: var(--text-dim); font-size: 11px; }
-.meeting-invite { display: inline-flex; align-items: center; height: 32px; gap: 8px; white-space: nowrap; padding: 0 14px; border: 1px solid var(--brand); border-radius: 8px; background: var(--brand); color: #fff; font-size: 12px; font-weight: 600; box-shadow: 0 2px 8px rgba(23,104,238,.25); transition: transform .15s, background .15s; }
-.meeting-invite:hover { background: #0959de; transform: translateY(-1px); }
-.meeting-stage { padding-top: 14px; }
-.meeting-speaker-indicator { min-width: 0; max-width: 20vw; }
 .meeting-topbar { white-space: nowrap; }
-@media (max-width:1100px) { .meeting-topbar .meeting-title-label { display:none; } }
 @media (max-width:800px) {
-  .meeting-topbar { height:55px; gap:7px; padding:0 12px; }
-  .meeting-brand { width:28px; height:28px; font-size:16px; }
-  .meeting-topbar-divider { margin:0 3px; }
-  .meeting-room-name { max-width:min(27vw,160px); font-size:12px; }
-  .meeting-participants,.meeting-topbar-right,.meeting-speaker-indicator,.meeting-screen-indicator { display:none; }
-  .meeting-recording-indicator { margin-left:auto; }
-  .meeting-stage { padding:10px 10px 88px; }
   .meeting-sidebar-layout { flex-direction:column-reverse; }
   .meeting-sidebar-list { width:100%; height:92px; flex-direction:row; overflow-x:auto; overflow-y:hidden; }
   .meeting-sidebar-list > button { width:140px; }
@@ -1004,15 +960,10 @@ body {
   .action-pop { opacity: 1; transform: translate(-50%, -50px); }
 }
 
-/* ---------- 左下角的弹幕/互动按钮组（独立于底部导航条）---------- */
-/* 底部一行的三个部分统一 48px 高：左侧按钮组、中间导航条、右侧退出 */
-.meeting-bar-slot { height: 48px; }
-.meeting-toolbar-inner > * { height: 100%; }
-
-/* 导航条内所有按钮统一尺寸：同高（跟随工具栏）同宽，悬停背景一样大、排成一条直线。
-   之所以需要这里覆盖：.tm-tool 基类写了 height:52px，而包在浮层容器
-   （特效/更多）或 DevicePicker 里层的按钮不受 `.meeting-toolbar-inner > *`
-   约束，会按 52px 溢出；DevicePicker 的主体按钮又天生偏窄。 */
+/* 会中工具栏和更多菜单 */
+.meeting-body > main { container: meeting / size; }
+.meeting-toolbar-inner { min-width: 0; }
+.meeting-toolbar-inner > * { height: 100%; min-width: 0; }
 .meeting-toolbar-inner .tm-tool,
 .meeting-toolbar-inner .tm-picker-tool {
   width: 100%;
@@ -1028,26 +979,13 @@ body {
   width: 100%;
   height: 100%;
 }
-/* 表情/互动：不再绝对定位，改为这一行的左块（与导航条水平、同高）。
-   pointer-events:auto 是必须的——工具栏根节点是 pointer-events:none（为了不挡住视频的双击全屏），
-   子元素必须显式打开，否则按钮点不动、点击会被下面的舞台接走。 */
-.reaction-dock { position: relative; pointer-events: auto; }
-.reaction-dock-row { display: flex; align-items: center; gap: 8px; height: 48px; }
-.reaction-dock-btn {
-  display: grid; width: 44px; height: 48px; place-items: center;
-  border: 1px solid var(--line); border-radius: 12px;
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  font-size: 19px; cursor: pointer; backdrop-filter: blur(6px);
-  transition: background .15s, border-color .15s, transform .15s;
-}
-.reaction-dock-btn:hover { border-color: var(--brand); transform: translateY(-1px); }
-.reaction-dock-btn.is-active { border-color: var(--brand); background: var(--brand-tint); }
-.reaction-dock-btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
-.reaction-dock-panel {
-  position: absolute; left: 0; bottom: calc(100% + 8px);
-  width: 268px; padding: 10px; border: 1px solid var(--line); border-radius: 12px;
-  background: var(--surface); box-shadow: var(--shadow-pop, 0 10px 30px rgba(0,0,0,.28));
-}
+.meeting-reaction-overlay { bottom: var(--dock-space, var(--phone-reserve)); }
+.voice-meter { display: none; }
+.meeting-menu-actions { padding-top: 3px; border-top: 1px solid var(--line); }
+.meeting-menu-actions .tm-menu-item:disabled { opacity: .45; cursor: not-allowed; }
+.meeting-more-menu { overflow-y: auto; overscroll-behavior: contain; }
+.meeting-reactions summary { color: var(--text); padding: 10px; font-size: 14px; cursor: pointer; }
+.reaction-dock-panel { padding: 10px; border: 1px solid var(--line); border-radius: 12px; }
 .reaction-dock-emojis { display: flex; flex-wrap: wrap; gap: 4px; }
 .reaction-dock-emoji { padding: 2px 6px; border-radius: 8px; font-size: 18px; cursor: pointer; }
 .reaction-dock-emoji:hover { background: var(--surface-3); }
@@ -1063,75 +1001,6 @@ body {
 }
 .reaction-dock-send:disabled { opacity: .45; cursor: not-allowed; }
 
-/* 默认给窄屏保留两侧的触控位置。即使 WebView 不支持容器查询，也能退出会议。 */
-.meeting-body > main { container: meeting / inline-size; }
-.meeting-toolbar {
-  --tool-font: 10px;
-  grid-template-columns: max-content minmax(0, 316px) max-content;
-  gap: 6px;
-  padding: 0 8px 10px;
-}
-.meeting-toolbar-inner {
-  min-width: 0;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  padding: 0 2px;
-  box-shadow: 0 14px 44px rgba(0, 0, 0, .42);
-}
-.meeting-toolbar-inner > .meeting-mobile-secondary { display: none; }
-.meeting-mobile-menu-items { padding-top: 3px; border-top: 1px solid var(--line); }
-.meeting-mobile-menu-items .tm-menu-item:disabled, .meeting-mobile-reactions button:disabled { opacity: .45; cursor: not-allowed; }
-.meeting-mobile-reactions { display: flex; align-items: center; justify-content: space-between; padding: 8px 5px 3px; }
-.meeting-mobile-reactions button { padding: 4px; border-radius: 6px; font-size: 18px; }
-.meeting-mobile-reactions button:hover { background: var(--surface-3); }
-.meeting-more-menu { max-height: min(72vh, 490px); overflow-y: auto; }
-.meeting-toolbar .tm-leave {
-  width: 44px;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  padding: 0;
-  font-size: 10px;
-  white-space: nowrap;
-}
-.reaction-dock-row .reaction-action { display: none; }
-/* 设备列表相对中间一组按钮居中，避免在小屏幕左侧被裁掉。 */
-.meeting-toolbar-inner { position: relative; }
-.meeting-toolbar-inner > .device-picker-tool { position: static; }
-.meeting-toolbar-inner .tm-picker-tool { position: relative; }
-.meeting-toolbar .tm-picker-arrow-tool { right: 0; top: 1px; }
-.meeting-toolbar .tm-picker-main svg, .meeting-toolbar .tm-tool svg { width: 18px; height: 18px; }
-
-@container meeting (min-width: 471px) {
-  .reaction-dock-btn { width: 48px; }
-  .reaction-dock-row .reaction-action { display: grid; }
-  .reaction-dock-panel .reaction-action { display: none; }
-  .meeting-toolbar .tm-leave { width: auto; flex-direction: row; gap: 6px; padding: 0 10px; font-size: 12px; }
-  .meeting-toolbar-inner > .device-picker-tool { position: relative; }
-}
-@container meeting (min-width: 840px) {
-  .meeting-toolbar {
-    --tool-font: 11px;
-    grid-template-columns: max-content minmax(0, max-content) max-content;
-    gap: 12px;
-    padding: 0 16px 12px;
-  }
-  .meeting-toolbar-inner { grid-auto-columns: 50px; gap: 2px; padding: 0 8px; }
-  .meeting-toolbar-inner > .meeting-mobile-secondary { display: flex; }
-  .meeting-mobile-menu-items { display: none; }
-  .meeting-toolbar .tm-leave { padding: 0 16px; }
-  .meeting-toolbar .tm-picker-arrow-tool { right: 2px; top: 4px; }
-  .meeting-toolbar .tm-picker-main svg, .meeting-toolbar .tm-tool svg { width: 20px; height: 20px; }
-}
-@container meeting (min-width: 976px) {
-  .meeting-toolbar-inner { grid-auto-columns: 60px; gap: 4px; }
-}
-
-/* 互动动效横向随机：动画里不能再动 translateX，否则会盖掉随机位置 */
-@media (prefers-reduced-motion: reduce) {
-  .reaction-dock-panel { transition: none; }
-}
-
 /* ---------- 统一的键盘聚焦样式 ---------- */
 /*
  * 为什么要有这一段：底部导航条的按钮此前**没有任何 focus 样式**，走的是浏览器默认
@@ -1139,8 +1008,8 @@ body {
  * 现在会议内所有可聚焦元素共用一条规则：同样的线宽、同样的偏移、并跟随各自圆角。
  * 键盘用户看到的就是一套一致的反馈，而不是十种。
  */
-:where(.meeting-toolbar, .reaction-dock, .meeting-topbar, .meeting-body, .tm-card) :focus-visible,
-:where(.meeting-toolbar, .reaction-dock) button:focus-visible {
+:where(.meeting-toolbar, .meeting-topbar, .meeting-body, .tm-card) :focus-visible,
+:where(.meeting-toolbar) button:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
   border-radius: inherit;
@@ -1149,7 +1018,7 @@ body {
 .theme-meeting :focus-visible { outline-color: var(--brand); }
 
 /* 鼠标点击不显示聚焦环：只有键盘操作（:focus-visible）才显示，避免"点一下就亮一圈" */
-:where(.meeting-toolbar, .reaction-dock) button:focus:not(:focus-visible) { outline: none; }
+:where(.meeting-toolbar) button:focus:not(:focus-visible) { outline: none; }
 
 /* AI 纪要文档排版（renderMarkdown 输出的 .md-doc） */
 .md-doc h1 { font-size: 1.15rem; font-weight: 700; margin: 0.2em 0 0.6em; }

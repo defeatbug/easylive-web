@@ -19,7 +19,7 @@ const open = async (b, user, pass, url = URL) => {
   await p.locator('form button[type=submit]').first().click(); await p.waitForTimeout(4000)
   return p
 }
-const openBoard = async (p) => { await p.locator('button', { hasText: '白板' }).first().click(); await p.waitForTimeout(800) }
+const openBoard = async (p) => { await p.getByTitle('更多', { exact: true }).click(); await p.locator('button', { hasText: '打开白板' }).first().click(); await p.waitForTimeout(800) }
 const strokes = (p) => p.evaluate(() => window.__easyliveDebugSnapshot?.()?.whiteboardStrokes ?? -1)
 const footerBy = async (p) => (await p.evaluate(() => document.body.innerText)).match(/最后一位绘制者：\s*(\S+)/)?.[1] ?? ''
 const draw = async (p, from, to) => {
